@@ -1,5 +1,7 @@
 import type { CollectionConfig } from 'payload'
 
+import { getMediaDir } from '../lib/storage'
+
 export const Media: CollectionConfig = {
   slug: 'media',
   access: {
@@ -11,8 +13,9 @@ export const Media: CollectionConfig = {
     description: 'Images and other media files',
   },
   upload: {
-    // Point MEDIA_DIR at a persistent volume in production so uploads survive redeploys.
-    staticDir: process.env.MEDIA_DIR || 'media',
+    // MEDIA_DIR (or DATA_DIR/media) keeps uploads outside the deployment folder
+    // so they survive redeploys.
+    staticDir: getMediaDir(),
     imageSizes: [
       { name: 'thumbnail', width: 300, height: 300, position: 'centre' },
       { name: 'small', width: 600, height: 600, position: 'centre' },
