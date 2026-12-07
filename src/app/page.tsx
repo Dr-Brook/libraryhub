@@ -1,36 +1,31 @@
 import { Header } from '../components/Header'
 import { Footer } from '../components/Footer'
 import { ArrowRight, CategoryIcon, SearchIcon, SparkleIcon } from '../components/icons'
+import { categoryLabel } from '../lib/categories'
 
-const CATEGORIES = [
+const FEATURED_CATEGORIES = [
   {
     value: 'maker-tech-spaces',
-    label: 'Maker & Tech Spaces',
     desc: '3D printers, laser cutters, recording booths and soldering benches.',
   },
   {
     value: 'library-of-things',
-    label: 'Library of Things',
     desc: 'Borrow telescopes, sewing machines, hotspots and instruments.',
   },
   {
     value: 'digital-streaming',
-    label: 'Digital Streaming',
     desc: 'Free films, music, audiobooks and comics with your card.',
   },
   {
     value: 'career-business',
-    label: 'Career & Business',
     desc: 'Resume reviews, job labs, interview rooms and coworking desks.',
   },
   {
     value: 'education-steam',
-    label: 'Education & STEAM',
     desc: 'Coding clubs, tutoring, homework help and learning labs.',
   },
   {
     value: 'historical-research',
-    label: 'Historical Research',
     desc: 'Archives, genealogy desks and local history collections.',
   },
 ]
@@ -200,7 +195,7 @@ export default function HomePage() {
             </div>
 
             <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {CATEGORIES.map((cat) => (
+              {FEATURED_CATEGORIES.map((cat) => (
                 <a
                   key={cat.value}
                   href={`/libraries?category=${cat.value}`}
@@ -209,7 +204,7 @@ export default function HomePage() {
                   <span className="icon-tile">
                     <CategoryIcon category={cat.value} />
                   </span>
-                  <h3 className="mt-5 text-lg text-ink">{cat.label}</h3>
+                  <h3 className="mt-5 text-lg text-ink">{categoryLabel(cat.value)}</h3>
                   <p className="mt-1.5 flex-1 text-sm leading-relaxed text-ink-soft/75">{cat.desc}</p>
                   <span className="mt-5 inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.15em] text-gold-700">
                     Explore

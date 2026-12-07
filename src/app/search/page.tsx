@@ -1,18 +1,7 @@
 import { Header } from '../../components/Header'
 import { Footer } from '../../components/Footer'
 import { ArrowRight, CategoryIcon, PinIcon, SearchIcon, SparkleIcon } from '../../components/icons'
-
-const CATEGORIES = [
-  { value: 'maker-tech-spaces', label: 'Maker & Tech Spaces' },
-  { value: 'library-of-things', label: 'Library of Things' },
-  { value: 'digital-streaming', label: 'Digital Streaming' },
-  { value: 'career-business', label: 'Career & Business' },
-  { value: 'government-services', label: 'Government Services' },
-  { value: 'creative-maker', label: 'Creative Maker' },
-  { value: 'historical-research', label: 'Historical Research' },
-  { value: 'mobile-outreach', label: 'Mobile Outreach' },
-  { value: 'education-steam', label: 'Education & STEAM' },
-]
+import { CATEGORIES, categoryLabel } from '../../lib/categories'
 
 const EXAMPLES = ['3D printer', 'telescope', 'Kanopy', 'laser cutter', 'genealogy', 'hotspot']
 
@@ -62,7 +51,7 @@ export default async function SearchPage({
   ])
 
   const total = offerings.length + libraries.length
-  const categoryLabel = CATEGORIES.find((c) => c.value === category)?.label
+  const activeCategoryLabel = categoryLabel(category)
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -157,7 +146,7 @@ export default async function SearchPage({
                         Results for <span className="text-gold-700">“{query}”</span>
                       </>
                     ) : (
-                      <>Browsing {categoryLabel}</>
+                      <>Browsing {activeCategoryLabel}</>
                     )}
                   </h2>
                   <p className="text-sm text-ink-soft/70">
@@ -180,8 +169,7 @@ export default async function SearchPage({
                               <CategoryIcon category={offering.category} className="h-[18px] w-[18px]" />
                             </span>
                             <span className="tag">
-                              {CATEGORIES.find((c) => c.value === offering.category)?.label ||
-                                offering.category}
+                              {categoryLabel(offering.category)}
                             </span>
                           </div>
                           <h3 className="mt-4 text-base leading-snug text-ink transition-colors group-hover:text-navy-600">

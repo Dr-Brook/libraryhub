@@ -1,18 +1,7 @@
 import { Header } from '../../components/Header'
 import { Footer } from '../../components/Footer'
 import { ArrowRight, CategoryIcon, PinIcon, SearchIcon } from '../../components/icons'
-
-const CATEGORIES = [
-  { value: 'maker-tech-spaces', label: 'Maker & Tech Spaces' },
-  { value: 'library-of-things', label: 'Library of Things' },
-  { value: 'digital-streaming', label: 'Digital Streaming' },
-  { value: 'career-business', label: 'Career & Business' },
-  { value: 'government-services', label: 'Government Services' },
-  { value: 'creative-maker', label: 'Creative Maker' },
-  { value: 'historical-research', label: 'Historical Research' },
-  { value: 'mobile-outreach', label: 'Mobile Outreach' },
-  { value: 'education-steam', label: 'Education & STEAM' },
-]
+import { CATEGORIES, categoryLabel } from '../../lib/categories'
 
 const STATES = ['DC', 'MD', 'VA']
 
@@ -209,7 +198,7 @@ export default async function LibrariesPage({
                       <div className="mt-4 flex flex-wrap gap-1.5">
                         {lib.categories.slice(0, 3).map((cat: string) => (
                           <span key={cat} className="tag">
-                            {CATEGORIES.find((c) => c.value === cat)?.label || cat}
+                            {categoryLabel(cat)}
                           </span>
                         ))}
                         {lib.categories.length > 3 && (

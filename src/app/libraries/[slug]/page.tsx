@@ -3,18 +3,7 @@ import { Header } from '../../../components/Header'
 import { Footer } from '../../../components/Footer'
 import { RichText, richTextToPlain } from '../../../components/RichText'
 import { ArrowRight, CategoryIcon, PinIcon, SparkleIcon } from '../../../components/icons'
-
-const CATEGORIES = [
-  { value: 'maker-tech-spaces', label: 'Maker & Tech Spaces' },
-  { value: 'library-of-things', label: 'Library of Things' },
-  { value: 'digital-streaming', label: 'Digital Streaming' },
-  { value: 'career-business', label: 'Career & Business' },
-  { value: 'government-services', label: 'Government Services' },
-  { value: 'creative-maker', label: 'Creative Maker' },
-  { value: 'historical-research', label: 'Historical Research' },
-  { value: 'mobile-outreach', label: 'Mobile Outreach' },
-  { value: 'education-steam', label: 'Education & STEAM' },
-]
+import { categoryLabel } from '../../../lib/categories'
 
 const STATE_LABEL: Record<string, string> = {
   DC: 'District of Columbia',
@@ -34,10 +23,6 @@ function monogram(name: string) {
     .filter((word) => word.length > 2 && !['the', 'of', 'and'].includes(word.toLowerCase()))
 
   return (words[0]?.[0] ?? '') + (words[1]?.[0] ?? '')
-}
-
-function categoryLabel(value: string) {
-  return CATEGORIES.find((category) => category.value === value)?.label || value
 }
 
 const baseUrl = () => process.env.NEXT_PUBLIC_SERVER_URL || 'http://localhost:3003'

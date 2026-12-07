@@ -1,36 +1,31 @@
 import { Header } from '../../components/Header'
 import { Footer } from '../../components/Footer'
 import { ArrowRight, CategoryIcon, SparkleIcon } from '../../components/icons'
+import { categoryLabel } from '../../lib/categories'
 
 const WHAT_YOU_FIND = [
   {
     category: 'maker-tech-spaces',
-    title: 'Maker & Tech Spaces',
     desc: '3D printers, laser cutters, CNC machines and recording studios.',
   },
   {
     category: 'library-of-things',
-    title: 'Library of Things',
     desc: 'Borrow tools, musical instruments, telescopes and hotspots.',
   },
   {
     category: 'digital-streaming',
-    title: 'Digital Streaming',
     desc: 'Free access to films, music, audiobooks and e-books.',
   },
   {
     category: 'career-business',
-    title: 'Career & Business',
     desc: 'Resume help, job search workshops and coworking rooms.',
   },
   {
     category: 'education-steam',
-    title: 'Education & STEAM',
     desc: 'Coding clubs, tutoring, homework help and language classes.',
   },
   {
     category: 'historical-research',
-    title: 'Historical Research',
     desc: 'Archives, genealogy resources and local history collections.',
   },
 ]
@@ -119,11 +114,11 @@ export default function AboutPage() {
 
             <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {WHAT_YOU_FIND.map((item) => (
-                <div key={item.title} className="card flex flex-col p-6">
+                <div key={item.category} className="card flex flex-col p-6">
                   <span className="icon-tile">
                     <CategoryIcon category={item.category} />
                   </span>
-                  <h3 className="mt-5 text-lg text-ink">{item.title}</h3>
+                  <h3 className="mt-5 text-lg text-ink">{categoryLabel(item.category)}</h3>
                   <p className="mt-1.5 text-sm leading-relaxed text-ink-soft/75">{item.desc}</p>
                 </div>
               ))}
