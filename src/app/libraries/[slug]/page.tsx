@@ -3,57 +3,10 @@ import { Header } from '../../../components/Header'
 import { Footer } from '../../../components/Footer'
 import { RichText, richTextToPlain } from '../../../components/RichText'
 import { ArrowRight, CategoryIcon, PinIcon, SparkleIcon } from '../../../components/icons'
+import { DataError } from '../../../components/DataError'
 import { categoryLabel } from '../../../lib/categories'
-
-const STATE_LABEL: Record<string, string> = {
-  DC: 'District of Columbia',
-  MD: 'Maryland',
-  VA: 'Virginia',
-}
-
-const STATE_TILE: Record<string, string> = {
-  DC: 'from-gold-100 to-gold-300 text-gold-900',
-  MD: 'from-sage-100 to-sage-500/70 text-sage-700',
-  VA: 'from-clay-100 to-clay-500/70 text-clay-700',
-}
-
-function monogram(name: string) {
-  const words = String(name)
-    .split(/\s+/)
-    .filter((word) => word.length > 2 && !['the', 'of', 'and'].includes(word.toLowerCase()))
-
-  return (words[0]?.[0] ?? '') + (words[1]?.[0] ?? '')
-}
-
-const baseUrl = () => process.env.NEXT_PUBLIC_SERVER_URL || 'http://localhost:3003'
-
-async function getLibrary(slug: string) {
-  try {
-    const res = await fetch(
-      `${baseUrl()}/api/libraries?limit=1&depth=0&where[slug][equals]=${encodeURIComponent(slug)}`,
-      { next: { revalidate: 60 } },
-    )
-    if (!res.ok) return null
-    const data = await res.json()
-    return data.docs?.[0] ?? null
-  } catch {
-    return null
-  }
-}
-
-async function getOfferings(libraryId: string | number) {
-  try {
-    const res = await fetch(
-      `${baseUrl()}/api/offerings?limit=100&depth=0&where[library][equals]=${libraryId}`,
-      { next: { revalidate: 60 } },
-    )
-    if (!res.ok) return []
-    const data = await res.json()
-    return data.docs || []
-  } catch {
-    return []
-  }
-}
+import { DEFAULT_TILE, STATE_LABEL, STATE_TILE, monogram } from '../../../lib/presentation'
+import { findLibraryBySlug, findOfferings } from '../../../lib/queries'
 
 export default async function LibraryDetailPage({
   params,
@@ -61,11 +14,18 @@ export default async function LibraryDetailPage({
   params: Promise<{ slug: string }>
 }) {
   const { slug } = await params
-  const library = await getLibrary(slug)
+  const { library, failed } = await findLibraryBySlug(slug)
+
+  if (failed) {
+    throw new Error('Could not load this library: the database is unreachable or has not been migrated.')
+  }
 
   if (!library) notFound()
 
-  const offerings = await getOfferings(library.id)
+  const { docs: offerings, failed: offeringsFailed } = await findOfferings(
+    { library: { equals: library.id } },
+    { limit: 100 },
+  )
 
   const location = [library.city, library.county, STATE_LABEL[library.state] ?? library.state]
     .filter(Boolean)
@@ -93,7 +53,7 @@ export default async function LibraryDetailPage({
               <div className="flex items-start gap-4">
                 <span
                   className={`grid h-16 w-16 shrink-0 place-items-center rounded-2xl bg-linear-to-br font-display text-xl font-semibold ${
-                    STATE_TILE[library.state] ?? 'from-navy-50 to-navy-100 text-navy-600'
+                    STATE_TILE[library.state] ?? DEFAULT_TILE
                   }`}
                 >
                   {monogram(library.name)}
@@ -121,9 +81,9 @@ export default async function LibraryDetailPage({
               )}
             </div>
 
-            {library.categories?.length > 0 && (
+            {(library.categories?.length ?? 0) > 0 && (
               <div className="mt-6 flex flex-wrap gap-2">
-                {library.categories.map((category: string) => (
+                {(library.categories ?? []).map((category: string) => (
                   <a
                     key={category}
                     href={`/libraries?category=${category}`}
@@ -158,7 +118,13 @@ export default async function LibraryDetailPage({
                   </span>
                 </div>
 
-                {offerings.length === 0 ? (
+                {offeringsFailed ? (
+                  <DataError
+                    title="Couldn't load the programs"
+                    message={<>The library record loaded, but its offerings didn&apos;t. Check the server logs.</>}
+                    className="mt-6"
+                  />
+                ) : offerings.length === 0 ? (
                   <div className="mt-6 rounded-2xl border border-dashed border-ink/20 bg-white/60 px-6 py-12 text-center">
                     <span className="mx-auto grid h-11 w-11 place-items-center rounded-full bg-gold-50 text-gold-700">
                       <SparkleIcon className="h-5 w-5" />

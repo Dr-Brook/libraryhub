@@ -7,6 +7,8 @@ export const Media: CollectionConfig = {
     description: 'Images and other media files',
   },
   upload: {
+    // Point MEDIA_DIR at a persistent volume in production so uploads survive redeploys.
+    staticDir: process.env.MEDIA_DIR || 'media',
     imageSizes: [
       { name: 'thumbnail', width: 300, height: 300, position: 'centre' },
       { name: 'small', width: 600, height: 600, position: 'centre' },

@@ -4,15 +4,22 @@
   "description": "DMV Library Hub — Discover unique library offerings across DC, Maryland, and Virginia",
   "license": "MIT",
   "type": "module",
+  "engines": {
+    "node": ">=20.9.0"
+  },
   "scripts": {
-    "dev": "next dev -p 3003",
+    "dev": "next dev -p 3000",
     "build": "next build",
-    "start": "next start -p 3003",
+    "start": "next start",
+    "db:migrate": "tsx scripts/migrate.ts",
+    "admin:create": "tsx seed/create-admin.ts",
     "seed": "tsx seed/index.ts",
     "generate:types": "payload generate:types",
     "generate:graphQLSchema": "payload generate:graphQLSchema"
   },
   "dependencies": {
+    "@libsql/client": "^0.14.0",
+    "@next/env": "^15.5.25",
     "@payloadcms/db-sqlite": "^3.88.0",
     "@payloadcms/graphql": "^3.88.0",
     "@payloadcms/next": "^3.88.0",
@@ -23,7 +30,8 @@
     "payload": "^3.88.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "sharp": "^0.35.4"
+    "sharp": "^0.35.4",
+    "tsx": "^4.23.13"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.3",
@@ -32,7 +40,6 @@
     "autoprefixer": "^10.5.5",
     "postcss": "^8.5.28",
     "tailwindcss": "^4.3.3",
-    "tsx": "^4.23.13",
     "typescript": "7.0.2"
   }
 }

@@ -6,7 +6,12 @@ export const Users: CollectionConfig = {
     useAsTitle: 'email',
     description: 'Admin users for LibraryHub',
   },
-  auth: true,
+  auth: {
+    cookies: {
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'Lax',
+    },
+  },
   fields: [
     {
       name: 'name',

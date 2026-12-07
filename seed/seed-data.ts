@@ -344,7 +344,7 @@ export const seedOfferings = [
   },
   {
     title: 'Library of Things',
-    slug: 'fcpl-library-of-things',
+    slug: 'frederick-library-of-things',
     librarySlug: 'frederick-county-public-libraries',
     category: 'library-of-things',
     description: 'Borrow GoPro cameras, thermal cameras, telescopes, musical instruments, and more from Frederick County branches.',

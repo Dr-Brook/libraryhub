@@ -1,39 +1,25 @@
 import { Header } from '../../components/Header'
 import { Footer } from '../../components/Footer'
 import { ArrowRight, CategoryIcon, PinIcon, SearchIcon, SparkleIcon } from '../../components/icons'
+import { DataError } from '../../components/DataError'
+import { findLibraries, findOfferings } from '../../lib/queries'
 import { CATEGORIES, categoryLabel } from '../../lib/categories'
 
 const EXAMPLES = ['3D printer', 'telescope', 'Kanopy', 'laser cutter', 'genealogy', 'hotspot']
 
 async function searchOfferings(query: string, category: string) {
-  const baseUrl = process.env.NEXT_PUBLIC_SERVER_URL || 'http://localhost:3003'
-  let url = `${baseUrl}/api/offerings?limit=50&depth=1`
-  if (query) url += `&where[title][contains]=${encodeURIComponent(query)}`
-  if (category) url += `&where[category][equals]=${category}`
+  const where: Record<string, unknown> = {}
+  if (query) where.title = { contains: query }
+  if (category) where.category = { equals: category }
 
-  try {
-    const res = await fetch(url, { next: { revalidate: 60 } })
-    if (!res.ok) return []
-    const data = await res.json()
-    return data.docs || []
-  } catch {
-    return []
-  }
+  return findOfferings(where, { limit: 50, depth: 1 })
 }
 
 async function searchLibraries(query: string) {
-  const baseUrl = process.env.NEXT_PUBLIC_SERVER_URL || 'http://localhost:3003'
-  let url = `${baseUrl}/api/libraries?limit=50&depth=1`
-  if (query) url += `&where[name][contains]=${encodeURIComponent(query)}`
+  const where: Record<string, unknown> = {}
+  if (query) where.name = { contains: query }
 
-  try {
-    const res = await fetch(url, { next: { revalidate: 60 } })
-    if (!res.ok) return []
-    const data = await res.json()
-    return data.docs || []
-  } catch {
-    return []
-  }
+  return findLibraries(where, { limit: 50, depth: 1 })
 }
 
 export default async function SearchPage({
@@ -45,10 +31,14 @@ export default async function SearchPage({
   const query = typeof params.q === 'string' ? params.q : ''
   const category = typeof params.category === 'string' ? params.category : ''
 
-  const [offerings, libraries] = await Promise.all([
+  const [offeringResult, libraryResult] = await Promise.all([
     searchOfferings(query, category),
     searchLibraries(query),
   ])
+
+  const offerings = offeringResult.docs
+  const libraries = libraryResult.docs
+  const loadFailed = offeringResult.failed || libraryResult.failed
 
   const total = offerings.length + libraries.length
   const activeCategoryLabel = categoryLabel(category)
@@ -154,7 +144,9 @@ export default async function SearchPage({
                   </p>
                 </div>
 
-                {offerings.length > 0 && (
+                {loadFailed && <DataError title="Couldn't reach the catalogue" className="mt-8" />}
+
+                {!loadFailed && offerings.length > 0 && (
                   <div className="mt-8">
                     <p className="eyebrow">Programs &amp; services</p>
                     <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -191,7 +183,7 @@ export default async function SearchPage({
                   </div>
                 )}
 
-                {libraries.length > 0 && (
+                {!loadFailed && libraries.length > 0 && (
                   <div className={offerings.length > 0 ? 'mt-12' : 'mt-8'}>
                     <p className="eyebrow">Library systems</p>
                     <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -218,7 +210,7 @@ export default async function SearchPage({
                   </div>
                 )}
 
-                {total === 0 && (
+                {!loadFailed && total === 0 && (
                   <div className="mx-auto mt-10 max-w-md rounded-2xl border border-dashed border-ink/20 bg-white/60 px-6 py-14 text-center">
                     <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-gold-50 text-gold-700">
                       <SearchIcon />

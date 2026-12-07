@@ -1,42 +1,24 @@
 import { Header } from '../../components/Header'
 import { Footer } from '../../components/Footer'
 import { ArrowRight, CategoryIcon, PinIcon, SearchIcon } from '../../components/icons'
+import { DataError } from '../../components/DataError'
+import { DEFAULT_TILE, STATE_TILE, monogram } from '../../lib/presentation'
+import { findLibraries } from '../../lib/queries'
 import { CATEGORIES, categoryLabel } from '../../lib/categories'
 
 const STATES = ['DC', 'MD', 'VA']
-
-const STATE_TILE: Record<string, string> = {
-  DC: 'from-gold-100 to-gold-300 text-gold-900',
-  MD: 'from-sage-100 to-sage-500/70 text-sage-700',
-  VA: 'from-clay-100 to-clay-500/70 text-clay-700',
-}
-
-function monogram(name: string) {
-  const words = String(name)
-    .split(/\s+/)
-    .filter((word) => word.length > 2 && !['the', 'of', 'and'].includes(word.toLowerCase()))
-
-  return (words[0]?.[0] ?? '') + (words[1]?.[0] ?? '')
-}
 
 async function getLibraries(searchParams: { [key: string]: string | string[] | undefined }) {
   const category = typeof searchParams.category === 'string' ? searchParams.category : ''
   const state = typeof searchParams.state === 'string' ? searchParams.state : ''
   const search = typeof searchParams.search === 'string' ? searchParams.search : ''
 
-  let url = `${process.env.NEXT_PUBLIC_SERVER_URL || 'http://localhost:3003'}/api/libraries?limit=100`
-  if (category) url += `&where[categories][equals]=${category}`
-  if (state) url += `&where[state][equals]=${state}`
-  if (search) url += `&where[name][contains]=${encodeURIComponent(search)}`
+  const where: Record<string, unknown> = {}
+  if (category) where.categories = { equals: category }
+  if (state) where.state = { equals: state }
+  if (search) where.name = { contains: search }
 
-  try {
-    const res = await fetch(url, { next: { revalidate: 60 } })
-    if (!res.ok) return []
-    const data = await res.json()
-    return data.docs || []
-  } catch {
-    return []
-  }
+  return findLibraries(where, { limit: 100 })
 }
 
 export default async function LibrariesPage({
@@ -45,7 +27,7 @@ export default async function LibrariesPage({
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>
 }) {
   const params = await searchParams
-  const libraries = await getLibraries(params)
+  const { docs: libraries, failed: loadFailed } = await getLibraries(params)
   const activeCategory = typeof params.category === 'string' ? params.category : ''
   const activeState = typeof params.state === 'string' ? params.state : ''
   const activeSearch = typeof params.search === 'string' ? params.search : ''
@@ -149,7 +131,9 @@ export default async function LibrariesPage({
         {/* Results */}
         <section className="py-12 sm:py-14">
           <div className="mx-auto max-w-6xl px-5 sm:px-8">
-            {libraries.length === 0 ? (
+            {loadFailed ? (
+              <DataError />
+            ) : libraries.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-ink/20 bg-white/60 px-6 py-16 text-center">
                 <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-gold-50 text-gold-700">
                   <SearchIcon />
@@ -174,7 +158,7 @@ export default async function LibrariesPage({
                     <div className="flex items-start gap-3.5">
                       <span
                         className={`grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-linear-to-br font-display text-base font-semibold ${
-                          STATE_TILE[lib.state] ?? 'from-navy-50 to-navy-100 text-navy-600'
+                          STATE_TILE[lib.state] ?? DEFAULT_TILE
                         }`}
                       >
                         {monogram(lib.name)}
