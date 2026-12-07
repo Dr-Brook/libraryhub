@@ -17,6 +17,9 @@ export const Offerings: CollectionConfig = {
     defaultColumns: ['title', 'library', 'category'],
     description: 'Unique programs and services offered by libraries',
   },
+  access: {
+    read: () => true,
+  },
   fields: [
     {
       name: 'title',
