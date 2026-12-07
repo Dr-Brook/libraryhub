@@ -1,7 +1,7 @@
-import { Header } from '../../components/Header'
-import { Footer } from '../../components/Footer'
-import { ArrowRight, CategoryIcon, SparkleIcon } from '../../components/icons'
-import { categoryLabel } from '../../lib/categories'
+import { Header } from '../../../components/Header'
+import { Footer } from '../../../components/Footer'
+import { ArrowRight, CategoryIcon, SparkleIcon } from '../../../components/icons'
+import { categoryLabel } from '../../../lib/categories'
 
 const WHAT_YOU_FIND = [
   {

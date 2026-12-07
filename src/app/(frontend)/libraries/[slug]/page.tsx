@@ -1,12 +1,12 @@
 import { notFound } from 'next/navigation'
-import { Header } from '../../../components/Header'
-import { Footer } from '../../../components/Footer'
-import { RichText, richTextToPlain } from '../../../components/RichText'
-import { ArrowRight, CategoryIcon, PinIcon, SparkleIcon } from '../../../components/icons'
-import { DataError } from '../../../components/DataError'
-import { categoryLabel } from '../../../lib/categories'
-import { DEFAULT_TILE, STATE_LABEL, STATE_TILE, monogram } from '../../../lib/presentation'
-import { findLibraryBySlug, findOfferings } from '../../../lib/queries'
+import { Header } from '../../../../components/Header'
+import { Footer } from '../../../../components/Footer'
+import { RichText, richTextToPlain } from '../../../../components/RichText'
+import { ArrowRight, CategoryIcon, PinIcon, SparkleIcon } from '../../../../components/icons'
+import { DataError } from '../../../../components/DataError'
+import { categoryLabel } from '../../../../lib/categories'
+import { DEFAULT_TILE, STATE_LABEL, STATE_TILE, monogram } from '../../../../lib/presentation'
+import { findLibraryBySlug, findOfferings } from '../../../../lib/queries'
 
 export default async function LibraryDetailPage({
   params,

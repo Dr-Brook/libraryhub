@@ -1,9 +1,9 @@
-import { Header } from '../../components/Header'
-import { Footer } from '../../components/Footer'
-import { ArrowRight, CategoryIcon, PinIcon, SearchIcon, SparkleIcon } from '../../components/icons'
-import { DataError } from '../../components/DataError'
-import { findLibraries, findOfferings } from '../../lib/queries'
-import { CATEGORIES, categoryLabel } from '../../lib/categories'
+import { Header } from '../../../components/Header'
+import { Footer } from '../../../components/Footer'
+import { ArrowRight, CategoryIcon, PinIcon, SearchIcon, SparkleIcon } from '../../../components/icons'
+import { DataError } from '../../../components/DataError'
+import { findLibraries, findOfferings } from '../../../lib/queries'
+import { CATEGORIES, categoryLabel } from '../../../lib/categories'
 
 const EXAMPLES = ['3D printer', 'telescope', 'Kanopy', 'laser cutter', 'genealogy', 'hotspot']
 

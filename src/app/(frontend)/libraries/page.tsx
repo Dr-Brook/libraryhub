@@ -1,10 +1,10 @@
-import { Header } from '../../components/Header'
-import { Footer } from '../../components/Footer'
-import { ArrowRight, CategoryIcon, PinIcon, SearchIcon } from '../../components/icons'
-import { DataError } from '../../components/DataError'
-import { DEFAULT_TILE, STATE_TILE, monogram } from '../../lib/presentation'
-import { findLibraries } from '../../lib/queries'
-import { CATEGORIES, categoryLabel } from '../../lib/categories'
+import { Header } from '../../../components/Header'
+import { Footer } from '../../../components/Footer'
+import { ArrowRight, CategoryIcon, PinIcon, SearchIcon } from '../../../components/icons'
+import { DataError } from '../../../components/DataError'
+import { DEFAULT_TILE, STATE_TILE, monogram } from '../../../lib/presentation'
+import { findLibraries } from '../../../lib/queries'
+import { CATEGORIES, categoryLabel } from '../../../lib/categories'
 
 const STATES = ['DC', 'MD', 'VA']
 

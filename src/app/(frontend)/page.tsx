@@ -1,7 +1,7 @@
-import { Header } from '../components/Header'
-import { Footer } from '../components/Footer'
-import { ArrowRight, CategoryIcon, SearchIcon, SparkleIcon } from '../components/icons'
-import { categoryLabel } from '../lib/categories'
+import { Header } from '../../components/Header'
+import { Footer } from '../../components/Footer'
+import { ArrowRight, CategoryIcon, SearchIcon, SparkleIcon } from '../../components/icons'
+import { categoryLabel } from '../../lib/categories'
 
 const FEATURED_CATEGORIES = [
   {
