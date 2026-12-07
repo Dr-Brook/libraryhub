@@ -1,11 +1,16 @@
-import { loadEnvConfig } from '@next/env'
 import { execSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { createClient } from '@libsql/client'
 import { getDatabaseUrl } from '../src/lib/database'
 
 // The Payload CLI loads .env / .env.local / .env.production itself; load the
 // same files here so the guard below inspects the database that will migrate.
+// @next/env ships a CommonJS bundle, so require it instead of importing a name.
+const require = createRequire(import.meta.url)
+const { loadEnvConfig } = require('@next/env') as {
+  loadEnvConfig: (dir: string) => unknown
+}
 loadEnvConfig(process.cwd())
 
 async function main() {
@@ -26,6 +31,20 @@ async function main() {
             'Back it up and deploy against an empty database, or run `npx payload migrate` interactively to review the schema changes.',
         )
         process.exit(1)
+      }
+
+      if (tables.has('payload_migrations')) {
+        const applied = await client.execute('select name from payload_migrations')
+        const devPushed = applied.rows.some((row) => String(row.name) === 'dev')
+
+        if (devPushed) {
+          console.error(
+            '[libraryhub] This database was pushed into shape by `payload dev`, not by migrations.\n' +
+              'Payload refuses to migrate it without an interactive confirmation because data loss is possible.\n' +
+              'Back it up (and keep a copy), then run `npx payload migrate` there yourself to review and apply the changes.',
+          )
+          process.exit(1)
+        }
       }
     } finally {
       client.close()

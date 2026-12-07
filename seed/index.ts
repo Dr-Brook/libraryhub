@@ -125,6 +125,9 @@ async function seed() {
     }
   }
 
+  // Close the database handle so the script exits instead of hanging.
+  await payload.destroy()
+
   console.log(
     `\nSeeding finished: ${created} created, ${skipped} already present, ${failures.length} failed.`,
   )

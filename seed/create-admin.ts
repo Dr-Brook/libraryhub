@@ -19,27 +19,33 @@ async function createAdmin() {
   }
 
   const payload = await getPayload({ config })
-  const existing = await payload.find({
-    collection: 'users',
-    where: { email: { equals: email } },
-    limit: 1,
-  })
 
-  if (existing.totalDocs > 0) {
-    await payload.update({
+  try {
+    const existing = await payload.find({
       collection: 'users',
-      id: existing.docs[0].id,
-      data: { password },
+      where: { email: { equals: email } },
+      limit: 1,
     })
-    console.log(`Updated the password for ${email}.`)
-    return
-  }
 
-  await payload.create({
-    collection: 'users',
-    data: { email, password, name: 'Administrator' },
-  })
-  console.log(`Created the admin user ${email}.`)
+    if (existing.totalDocs > 0) {
+      await payload.update({
+        collection: 'users',
+        id: existing.docs[0].id,
+        data: { password },
+      })
+      console.log(`Updated the password for ${email}.`)
+      return
+    }
+
+    await payload.create({
+      collection: 'users',
+      data: { email, password, name: 'Administrator' },
+    })
+    console.log(`Created the admin user ${email}.`)
+  } finally {
+    // Close the database handle so the script exits instead of hanging.
+    await payload.destroy()
+  }
 }
 
 createAdmin().catch((error) => {
