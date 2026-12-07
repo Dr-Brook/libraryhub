@@ -67,7 +67,7 @@ async function seed() {
               version: 1,
             },
           } as any,
-          categories: lib.categories,
+          categories: lib.categories as any,
           website: lib.website || undefined,
           phone: lib.phone || undefined,
           address: lib.address || undefined,
@@ -98,7 +98,7 @@ async function seed() {
           title: offering.title,
           slug: offering.slug,
           library: libraryId,
-          category: offering.category,
+          category: offering.category as any,
           description: {
             root: {
               type: 'root',

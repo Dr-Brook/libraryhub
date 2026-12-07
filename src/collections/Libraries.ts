@@ -27,6 +27,9 @@ export const Libraries: CollectionConfig = {
     defaultColumns: ['name', 'state', 'county', 'categories', 'featured'],
     description: 'Library systems across the DMV region',
   },
+  access: {
+    read: () => true,
+  },
   fields: [
     {
       name: 'name',
