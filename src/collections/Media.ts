@@ -2,6 +2,10 @@ import type { CollectionConfig } from 'payload'
 
 export const Media: CollectionConfig = {
   slug: 'media',
+  access: {
+    // Logos and photos are meant to be shown on the public site.
+    read: () => true,
+  },
   admin: {
     defaultColumns: ['filename', 'alt', 'updatedAt'],
     description: 'Images and other media files',
