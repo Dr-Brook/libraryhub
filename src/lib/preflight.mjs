@@ -1,16 +1,43 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 
 const PREFIX = '[libraryhub]'
+
+let sqlitePromise
+
+/**
+ * `node:sqlite` exists from Node 22.5 but is only available without a flag in
+ * recent releases. Skip the preflight rather than crash when the host's Node
+ * build does not expose it; Payload still applies migrations itself.
+ */
+async function loadSqlite() {
+  sqlitePromise ??= (async () => {
+    try {
+      return await import('node:sqlite')
+    } catch {
+      console.warn(
+        `${PREFIX} Skipping the database preflight: this Node.js runtime does not provide node:sqlite. Use Node.js 22.23.5 or newer.`,
+      )
+      return null
+    }
+  })()
+
+  return sqlitePromise
+}
 
 /**
  * Payload's automatic production migrations prompt interactively when the
  * database was created by `payload dev` (its batch -1 marker). On a server with
- * no terminal that blocks startup, so reject such a database up front with an
- * actionable error.
+ * no terminal that blocks the first request, so reject such a database up front
+ * with an actionable error.
+ *
+ * Plain ESM on purpose: both `src/instrumentation.ts` and the standalone
+ * `server.js` (cPanel/Passenger) load it before Payload initializes.
+ *
+ * @param {string} databaseUrl
+ * @returns {Promise<void>}
  */
-export function assertMigratableDatabase(databaseUrl: string): void {
+export async function assertMigratableDatabase(databaseUrl) {
   if (!databaseUrl.startsWith('file:')) return
 
   const filePath = databaseUrl.slice('file:'.length)
@@ -19,7 +46,12 @@ export function assertMigratableDatabase(databaseUrl: string): void {
   const resolved = path.resolve(filePath)
   if (!existsSync(resolved)) return
 
-  let db: DatabaseSync
+  const sqlite = await loadSqlite()
+  if (!sqlite) return
+
+  const { DatabaseSync } = sqlite
+  /** @type {import('node:sqlite').DatabaseSync} */
+  let db
   try {
     db = new DatabaseSync(resolved, { readOnly: true })
   } catch (error) {
@@ -31,7 +63,7 @@ export function assertMigratableDatabase(databaseUrl: string): void {
   try {
     const rows = db
       .prepare("select name from sqlite_master where type = 'table'")
-      .all() as Array<{ name?: unknown }>
+      .all()
     const tables = new Set(rows.map((row) => String(row.name)))
 
     if (!tables.has('payload_migrations')) {

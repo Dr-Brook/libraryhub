@@ -5,12 +5,13 @@
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=24"
+    "node": ">=22.23.5"
   },
   "scripts": {
     "dev": "next dev -p 3000",
     "build": "next build",
-    "start": "next start",
+    "start": "node server.js",
+    "cpanel:build": "npm ci --include=dev --no-audit --no-fund && npm run build",
     "db:migrate": "tsx scripts/migrate.ts",
     "admin:create": "tsx seed/create-admin.ts",
     "seed": "tsx seed/index.ts",

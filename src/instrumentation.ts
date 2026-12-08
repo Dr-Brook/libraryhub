@@ -9,8 +9,20 @@ export async function register(): Promise<void> {
 
   const [{ getDatabaseUrl }, { assertMigratableDatabase }] = await Promise.all([
     import('./lib/database'),
-    import('./lib/migrations'),
+    import('./lib/preflight.mjs'),
   ])
 
-  assertMigratableDatabase(getDatabaseUrl())
+  try {
+    await assertMigratableDatabase(getDatabaseUrl())
+  } catch (error) {
+    // Next logs instrumentation errors and keeps serving. Payload would then
+    // wait on an interactive migration prompt during the first request, so
+    // stop the process here and leave the reason in the server log.
+    if (error instanceof Error && error.message.startsWith('[libraryhub]')) {
+      console.error(error.message)
+      console.error('[libraryhub] Refusing to start. Use an empty DATA_DIR and add content through /admin.')
+      process.exit(1)
+    }
+    throw error
+  }
 }
