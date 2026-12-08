@@ -15,6 +15,17 @@ Run every command as the cPanel account user (`itsbrookcom`), never as `root`.
 cPanel's documentation is explicit about this, and several steps below change
 ownership inside the home folder.
 
+## Which folder is which
+
+| Folder | Role |
+| --- | --- |
+| `$USER_HOME/repositories/libraryhub` | cPanel **Git Version Control** checkout. Source and `.git` only; Apache does not serve it. |
+| `$APP` (`$USER_HOME/dmvlibraryinfo.itsbrook.com`) | The domain's document root **and** the Node.js application root. Passenger starts the app from here. |
+| `$USER_HOME/libraryhub-data` | SQLite database and uploads, outside both, so a deploy cannot replace them. |
+
+A folder under `repositories/` is never the running site. cPanel copies the
+checkout into the application root (section 8) and Passenger serves `$APP`.
+
 ## Set the paths first
 
 `APP` is the folder cPanel actually serves the domain from, so read it from
@@ -459,6 +470,7 @@ grep -RIn 'DEPLOYPATH' "$USER_HOME"/repositories/*/.cpanel.yml 2>/dev/null
 for f in "$USER_HOME"/repositories/*/.cpanel.yml; do
   [ -f "$f" ] || continue
   grep -qF "$DOMAIN" "$f" || continue
+  [ -f "$(dirname "$f")/app.cjs" ] && { echo "SKIP $f: LibraryHub's own deployment (section 8)"; continue; }
   echo "== $f"
   sed -n '1,120p' "$f"
 done
@@ -484,32 +496,78 @@ git push
 If that repository exists only as a deployment clone, remove it from Git Version
 Control instead.
 
-## 8. Copy LibraryHub into the application root
+## 8. Deploy the Git checkout from `repositories/` into the application root
 
-Clone or upload the repository outside the app root first (section 12 covers a
-private clone), then copy it in. The app root already exists and is a real
-directory at this point, so the application can be created with its startup
-file already in place (section 9).
+cPanel's **Git Version Control** clones a repository into
+`$USER_HOME/repositories/<repository>`. That folder is a checkout, not a
+document root: Apache does not serve it, and it must not be the Node.js
+application root. Keep the checkout there and deploy from it into `$APP`.
+
+The app root has to be the domain's document root. cPanel's Node.js
+troubleshooting note says the SSL include file is not created when the
+application path differs from an addon domain's document root, so an app
+registered on `repositories/libraryhub` while the domain points at `$APP` can
+answer on `http://` and fail on `https://`. If the selector still lists a
+`repositories/...` folder for this domain, detach it (section 4) and register
+`$APP` (section 9) instead.
+
+Find the checkout and confirm it is LibraryHub:
 
 ```bash
-SRC="$USER_HOME/libraryhub-src"     # or the folder you uploaded
-rsync -a --exclude=.git --exclude=.htaccess --exclude=node_modules \
-  --exclude=.next --exclude=.env --exclude=libraryhub.db \
-  --exclude=media --exclude=libraryhub-source.zip \
+SRC="$USER_HOME/repositories/libraryhub"
+ls -ld "$USER_HOME"/repositories/*/ 2>/dev/null
+git -C "$SRC" remote -v
+git -C "$SRC" log --oneline -1
+test -f "$SRC/app.cjs" && echo 'LibraryHub checkout'
+```
+
+If the repository was uploaded instead of cloned, use that folder for `SRC`
+(section 12 clones one as `$USER_HOME/libraryhub-src`).
+
+Copy once so the application can be created with its startup file already in
+place (section 9). The app root is a real directory at this point; section 5
+created it.
+
+```bash
+rsync -a --exclude=.git --exclude=.cpanel.yml --exclude=.htaccess \
+  --exclude=node_modules --exclude=.next --exclude=.env \
+  --exclude=libraryhub.db --exclude=media --exclude=libraryhub-source.zip \
   "$SRC"/ "$APP"/
 test -f "$APP/app.cjs" && echo 'startup file present'
 ```
 
-There is deliberately no `--delete`: files removed from the repository are not
-removed from the app root. Remove those by hand on redeploy. If you copied as
-root, hand the files back to the account:
+For every later deploy, let cPanel run the same copy from the repository's
+checked-in `.cpanel.yml`:
+
+```bash
+sed -n '1,80p' "$SRC/.cpanel.yml"
+grep -n 'DEPLOYPATH' "$SRC/.cpanel.yml"
+```
+
+`DEPLOYPATH` defaults to `$HOME/dmvlibraryinfo.itsbrook.com`, which is `$APP`.
+In cPanel → **Git Version Control** → the LibraryHub repository:
+
+1. **Update from Remote** so the checkout has the current `main`, including a
+   `.cpanel.yml` added after the clone was created.
+2. **Deploy HEAD Commit**. If that button is disabled, the folder is not a
+   cPanel-managed repository: create one under Git Version Control, or keep
+   using the `rsync` command above.
+
+The deployment only copies files. When `package.json` or `package-lock.json`
+changed, run NPM Install, then the `build` script, then restart (sections
+10-11); a copy-only deploy leaves the previous `.next` build in place.
+
+There is deliberately no `--delete` in either copy: files removed from the
+repository are not removed from the app root. Remove those by hand on redeploy.
+If you copied as root, hand the files back to the account:
 
 ```bash
 chown -R "$ACCOUNT:$ACCOUNT" "$APP"
 ```
 
 Do not copy `.htaccess`; cPanel writes it, and section 6 already removed the
-stale block.
+stale block. Never copy `node_modules` either: cPanel keeps it as a symlink into
+the application's virtual environment.
 
 ## 9. Create (or re-save) the LibraryHub application
 

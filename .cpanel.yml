@@ -1,0 +1,16 @@
+# cPanel Git Version Control deployment for LibraryHub.
+#
+# cPanel clones this repository into its checkout area
+# (/home/<user>/repositories/libraryhub), which Apache does not serve. On
+# "Deploy HEAD Commit" cPanel runs the task below from the repository root and
+# copies the files into the domain's document root, which is also the Node.js
+# application root. See docs/cpanel.md section 8.
+#
+# The task is self-contained: it does not rely on a variable exported by an
+# earlier task, because deployment runners differ in how they start each task.
+# DEPLOYPATH can be overridden in the environment; by default it is the
+# document root of dmvlibraryinfo.itsbrook.com.
+---
+deployment:
+  tasks:
+    - 'DEPLOYPATH="${DEPLOYPATH:-${HOME:?HOME is not set}/dmvlibraryinfo.itsbrook.com}"; test -d "$DEPLOYPATH" || { echo "ABORT: $DEPLOYPATH does not exist. Create the Node.js application first (docs/cpanel.md section 9)." >&2; exit 1; }; test -f app.cjs || { echo "ABORT: app.cjs not found. Run this deployment from the LibraryHub repository root." >&2; exit 1; }; rsync -a --exclude=.git --exclude=.cpanel.yml --exclude=.htaccess --exclude=node_modules --exclude=.next --exclude=.env --exclude=libraryhub.db --exclude=media --exclude=libraryhub-source.zip ./ "$DEPLOYPATH"/; echo "LibraryHub files deployed to $DEPLOYPATH. If package.json or package-lock.json changed, run NPM Install, then the build script, then restart (docs/cpanel.md sections 10-11)."'
