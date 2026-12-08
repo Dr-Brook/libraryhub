@@ -8,15 +8,13 @@
 #
 # The task is self-contained: it does not rely on a variable exported by an
 # earlier task, because deployment runners differ in how they start each task.
-# It writes only into a real directory: a symlinked app root, the account home
-# and / are refused, so a deploy cannot land in another application's source.
+# It writes only into a real directory: a symlinked app root is refused, so a
+# deploy cannot land in another application's source.
 #
-# The default is the document root of dmvlibraryinfo.itsbrook.com. If cPanel
-# reports a different document root (for example public_html/<domain>), edit
-# that default here, commit and push, then Update from Remote before deploying:
-# "Deploy HEAD Commit" cannot pass an environment override. DEPLOYPATH can be
-# overridden only when the task is run by hand.
+# The target is fixed at the domain's document root. If cPanel reports a
+# different document root (for example public_html/<domain>), edit the path
+# below, commit and push, then Update from Remote before deploying.
 ---
 deployment:
   tasks:
-    - 'DEPLOYPATH="${DEPLOYPATH:-${HOME:?HOME is not set}/dmvlibraryinfo.itsbrook.com}"; case "$DEPLOYPATH" in /|"$HOME"|"$HOME/") echo "ABORT: DEPLOYPATH is $DEPLOYPATH, not an application root." >&2; exit 1;; esac; test ! -L "$DEPLOYPATH" || { echo "ABORT: $DEPLOYPATH is a symlink. Replace it with a real directory first (docs/cpanel.md section 5)." >&2; exit 1; }; test -d "$DEPLOYPATH" || { echo "ABORT: $DEPLOYPATH does not exist. Create the Node.js application first (docs/cpanel.md section 9)." >&2; exit 1; }; test -f app.cjs || { echo "ABORT: app.cjs not found. Run this deployment from the LibraryHub repository root." >&2; exit 1; }; rsync -a --exclude=.git --exclude=.cpanel.yml --exclude=.htaccess --exclude=node_modules --exclude=.next --exclude=.env --exclude=libraryhub.db --exclude=media --exclude=libraryhub-source.zip ./ "$DEPLOYPATH"/; echo "LibraryHub files deployed to $DEPLOYPATH. If package.json or package-lock.json changed, run NPM Install, then the build script, then restart (docs/cpanel.md sections 10-11)."'
+    - 'DEPLOYPATH="${HOME:?HOME is not set}/dmvlibraryinfo.itsbrook.com"; test ! -L "$DEPLOYPATH" || { echo "ABORT: $DEPLOYPATH is a symlink. Replace it with a real directory first (docs/cpanel.md section 5)." >&2; exit 1; }; test -d "$DEPLOYPATH" || { echo "ABORT: $DEPLOYPATH does not exist. Create the Node.js application first (docs/cpanel.md section 9)." >&2; exit 1; }; test -f app.cjs || { echo "ABORT: app.cjs not found. Run this deployment from the LibraryHub repository root." >&2; exit 1; }; rsync -a --exclude=.git --exclude=.cpanel.yml --exclude=.htaccess --exclude=node_modules --exclude=.next --exclude=".env*" --exclude=libraryhub.db --exclude=media --exclude=libraryhub-source.zip ./ "$DEPLOYPATH"/; echo "LibraryHub files deployed to $DEPLOYPATH. If package.json or package-lock.json changed, run NPM Install, then the build script, then restart (docs/cpanel.md sections 10-11)."'
