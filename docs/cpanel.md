@@ -11,15 +11,54 @@ This is the runbook for serving that address from cPanel's **Setup Node.js App**
 registration that a different application left on the same folder; it never
 edits or deletes another application's source.
 
-Shell paths are absolute. cPanel's own fields are home-relative, so the
-**Application root** below is written as `dmvlibraryinfo.itsbrook.com`.
+Run every command as the cPanel account user (`itsbrookcom`), never as `root`.
+cPanel's documentation is explicit about this, and several steps below change
+ownership inside the home folder.
+
+## Set the paths first
+
+`APP` is the folder cPanel actually serves the domain from, so read it from
+cPanel instead of assuming it. Every later step targets this path.
 
 ```bash
 ACCOUNT=itsbrookcom
 USER_HOME=/home/itsbrookcom
 DOMAIN=dmvlibraryinfo.itsbrook.com
-APP="$USER_HOME/$DOMAIN"
+UAPI=/usr/local/cpanel/bin/uapi
+
+APP=$("$UAPI" --output=json DomainLookup getdocroot domain="$DOMAIN" 2>/dev/null \
+  | python3 -c 'import json,sys
+d = json.load(sys.stdin).get("data")
+print(d if isinstance(d, str) else (d or {}).get("docroot", ""))' 2>/dev/null)
+[ -n "$APP" ] || APP=$("$UAPI" --output=json DomainInfo single_domain_data \
+  domain="$DOMAIN" 2>/dev/null \
+  | python3 -c 'import json,sys
+print(json.load(sys.stdin).get("data", {}).get("documentroot", ""))' 2>/dev/null)
+
+if [ -z "$APP" ]; then
+  echo "Could not read the document root from cPanel." >&2
+  echo "Open cPanel -> Domains, copy the Document Root for $DOMAIN, then run:" >&2
+  echo "  APP=$USER_HOME/<document-root>" >&2
+  exit 1
+fi
+
+case "$APP" in
+  "$USER_HOME/public_html")
+    echo "STOP: $DOMAIN is served from public_html, the account's main site." >&2
+    echo "Handing that folder to LibraryHub replaces that site. Give the domain" >&2
+    echo "its own document root first, or accept the replacement deliberately." >&2
+    exit 1
+    ;;
+esac
+
+APP_REL=${APP#"$USER_HOME"/}
+printf 'APP=%s\nAPP_REL=%s\n' "$APP" "$APP_REL"
+test -d "$APP" || echo "NOTE: $APP does not exist yet"
 ```
+
+`APP_REL` is the home-relative form that cPanel's **Application root** field
+expects. If the lookup fails, the value is also shown in cPanel → **Domains** →
+the domain's **Document Root**; set `APP` and `APP_REL` from it by hand.
 
 ## 1. `No such application (or application not configured) "dmvlibraryinfo.itsbrook.com"`
 
@@ -60,7 +99,7 @@ cloudlinux-selector get --json --interpreter nodejs | grep -F "\"$DOMAIN\""
 - **A match that is `stopped`:** start it and re-check.
 
 ```bash
-cloudlinux-selector start --json --interpreter nodejs --app-root "$DOMAIN"
+cloudlinux-selector start --json --interpreter nodejs --app-root "$APP_REL"
 ```
 
 ### 1.2 The application root is a symlink, or is missing
@@ -146,10 +185,10 @@ selector has no application for that root (section 1.1), back it up, and move it
 aside:
 
 ```bash
-ls -ld "$USER_HOME/nodevenv/$DOMAIN" 2>/dev/null
+ls -ld "$USER_HOME/nodevenv/$APP_REL" 2>/dev/null
 BK="$USER_HOME/backups/$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$BK" && chmod 700 "$BK"
-mv "$USER_HOME/nodevenv/$DOMAIN" "$BK/nodevenv-$DOMAIN"
+mv "$USER_HOME/nodevenv/$APP_REL" "$BK/nodevenv-$DOMAIN"
 ```
 
 Never move that folder while the selector lists a running app for the same root.
@@ -164,24 +203,34 @@ grep -nE 'Passenger(AppRoot|BaseURI|Nodejs|StartupFile|AppType)' "$APP/.htaccess
 cloudlinux-selector get --json --interpreter nodejs | grep -F "$DOMAIN"
 ```
 
-`PassengerAppRoot` must be `/home/itsbrookcom/dmvlibraryinfo.itsbrook.com`.
-If it names a `repositories/...` folder or a path that no longer exists, the
-block is stale: remove it (section 6) and Save the app again so cPanel rewrites
-it. Do not hand-edit the Passenger block of an application you are keeping.
+`PassengerAppRoot` must be `$APP`. If it names a `repositories/...` folder or a
+path that no longer exists, the block is stale: remove it (section 6) and Save
+the app again so cPanel rewrites it. Do not hand-edit the Passenger block of an
+application you are keeping.
 
-## 2. Verify the domain, its document root and the application root
+### 1.7 The cPanel page itself is what fails
 
-Read the document root cPanel actually uses:
+If **Setup Node.js App** shows this message, the UI cannot repair its own
+registry, and no page-level fix exists. Do not use **Destroy** as a workaround.
+Send the hosting provider:
+
+- the output of the `get` command in section 1.1,
+- the `~/.cl.selector` listing from section 1.3,
+- the document root and `app_root` you expect (`$APP`, `$APP_REL`).
+
+They can clear a broken selector entry without touching `$APP`. Sections 3-8
+(backup, detach, real directory, stale block, Git deployment, copy) can still be
+completed while you wait.
+
+## 2. Confirm the folder and its registration
 
 ```bash
-/usr/local/cpanel/bin/uapi --output=jsonpretty DomainLookup getdocroot \
-  domain="$DOMAIN" 2>/dev/null \
-  || /usr/local/cpanel/bin/uapi --output=jsonpretty DomainInfo \
-     single_domain_data domain="$DOMAIN" | grep -i 'documentroot'
+ls -ld "$APP"
+readlink -f "$APP"
+namei -l "$APP"
+test -L "$APP" && echo "SYMLINK: $APP -> $(readlink -f "$APP")" || echo 'real directory'
+cloudlinux-selector get --json --interpreter nodejs | grep -F "\"$DOMAIN\""
 ```
-
-The same value is shown in cPanel → **Domains** → the domain's **Document
-Root**. It must be the same folder as `$APP`.
 
 For an addon domain or subdomain, keep the Node.js **Application root** equal to
 that document root. cPanel documents that when the Node.js path differs from the
@@ -198,12 +247,21 @@ BK="$USER_HOME/backups/$STAMP"
 mkdir -p "$BK"
 chmod 700 "$BK"
 
+# Follow the path once: if $APP is a symlink, this is the folder that holds the
+# real files, and archiving the link itself would produce an empty archive.
 REAL_APP=$(readlink -f "$APP")
+
 cp -a "$REAL_APP/.htaccess" "$BK/app.htaccess" 2>/dev/null || true
 cp -a "$USER_HOME/public_html/.htaccess" "$BK/public_html.htaccess" 2>/dev/null || true
-tar -czf "$BK/app-files.tgz" -C "$USER_HOME" \
-  --exclude="$DOMAIN/node_modules" --exclude="$DOMAIN/.next" "$DOMAIN" \
-  2>/dev/null || true
+
+if [ -d "$REAL_APP" ]; then
+  tar -czf "$BK/app-files.tgz" -C "$(dirname "$REAL_APP")" \
+    --exclude=node_modules --exclude=.next "$(basename "$REAL_APP")" \
+    || { echo "ABORT: file backup failed, nothing changed" >&2; exit 1; }
+else
+  echo "no application files yet at $REAL_APP"
+fi
+
 grep -rl --include='.htaccess' 'PassengerAppRoot' "$USER_HOME" 2>/dev/null \
   > "$BK/passenger-htaccess.list"
 tar -czf "$BK/passenger-htaccess.tgz" -P -T "$BK/passenger-htaccess.list" \
@@ -216,7 +274,9 @@ ls -l "$BK"
 ```
 
 The Passenger archive stores absolute names; restore a copy with `tar -xPzf`.
-Keep the `700`/`600` permissions: a backup can contain `.env` secrets.
+Keep the `700`/`600` permissions: a backup can contain `.env` secrets. If the
+archive is large because the folder belongs to another application, that is the
+folder you are about to remove from this domain; the backup is the safety net.
 
 ## 4. Detach the other application from this domain
 
@@ -232,7 +292,7 @@ in section 1.1.
 3. Change only **Application URL**. Keep its Application root and startup file.
 4. Save. Its files are never touched.
 
-**If its `app_root` is `$APP`, a symlink to `$APP`, or a path inside it:**
+**If its `app_root` is `$APP_REL`, a symlink to `$APP`, or a path inside it:**
 
 1. Setup Node.js App → that app → **Stop**, then **Unregister**. Unregister
    removes the cPanel/selector registration; **Destroy** and
@@ -264,7 +324,7 @@ fi
 mkdir -p "$APP"
 chown "$ACCOUNT:$ACCOUNT" "$APP"
 chmod 755 "$APP"
-readlink -f "$APP"     # must print /home/itsbrookcom/dmvlibraryinfo.itsbrook.com
+readlink -f "$APP"     # must print $APP, without a repositories/... target
 test -L "$APP" && echo 'still a symlink - stop and fix' || echo 'real directory'
 ```
 
@@ -279,7 +339,8 @@ section 6.
 ## 6. Remove the stale Passenger block
 
 Only remove a Passenger block that belongs to this domain. Leave every other
-rule (WordPress, rewrites, security headers) in place. There are two files:
+rule (WordPress, rewrites, security headers) in place. The block is written in
+two places at most, and the backups go to `$BK`, never into the document root.
 
 ```bash
 if [ -L "$APP" ]; then
@@ -288,11 +349,13 @@ if [ -L "$APP" ]; then
 fi
 
 STAMP=${STAMP:-$(date +%Y%m%d-%H%M%S)}
+BK=${BK:-$USER_HOME/backups/$STAMP}
+mkdir -p "$BK" && chmod 700 "$BK"
 REAL_APP=$(readlink -f "$APP")
 
 remove_block() {
   f="$1"
-  cp -a "$f" "$f.bak.$STAMP"
+  cp -a "$f" "$BK/htaccess-$(basename "$(dirname "$f")").bak.$STAMP"
   if grep -q 'CLOUDLINUX PASSENGER CONFIGURATION BEGIN' "$f"; then
     sed -i '/CLOUDLINUX PASSENGER CONFIGURATION BEGIN/,/CLOUDLINUX PASSENGER CONFIGURATION END/d' "$f"
   else
@@ -346,9 +409,9 @@ done < "$BK/passenger-htaccess.list"
 
 ## 7. Stop a Git deployment that writes into this folder
 
-A cPanel **Git Version Control** deployment with `DEPLOYPATH` pointing at
-`dmvlibraryinfo.itsbrook.com` keeps copying the other application in, long after
-its Node.js app is gone. Find it and stop or repoint it:
+A cPanel **Git Version Control** deployment with `DEPLOYPATH` pointing at the
+domain keeps copying the other application in, long after its Node.js app is
+gone. Find it and stop or repoint it:
 
 ```bash
 grep -RIn 'DEPLOYPATH' "$USER_HOME"/repositories/*/.cpanel.yml 2>/dev/null
@@ -411,7 +474,7 @@ Setup Node.js App → **Create Application** (or the existing entry → **Edit**
 | --- | --- |
 | Node.js version | 24.x, or 22.x at 22.23.5 or later |
 | Application mode | Development (first, so devDependencies install) |
-| Application root | `dmvlibraryinfo.itsbrook.com` |
+| Application root | `$APP_REL` |
 | Application URL | `dmvlibraryinfo.itsbrook.com`, path left empty |
 | Application startup file | `app.cjs` |
 | Passenger log file | `$APP/stderr.log` (optional, useful) |
@@ -426,9 +489,9 @@ grep -nE 'Passenger(AppRoot|BaseURI|Nodejs|StartupFile|AppType)' "$APP/.htaccess
 cloudlinux-selector get --json --interpreter nodejs | grep -F "$DOMAIN"
 ```
 
-Expected: `PassengerAppRoot /home/itsbrookcom/dmvlibraryinfo.itsbrook.com` and
-`PassengerStartupFile app.cjs`. If Save leaves a duplicate block, back the file
-up, remove only the old block (section 6), and Save again.
+Expected: `PassengerAppRoot $APP` and `PassengerStartupFile app.cjs`. If Save
+leaves a duplicate block, back the file up, remove only the old block (section
+6), and Save again.
 
 Add the environment variables in that same screen:
 
@@ -465,7 +528,7 @@ mode Production, run NPM Install for production dependencies, and restart.
 mkdir -p "$APP/tmp"
 touch "$APP/tmp/restart.txt"
 # Optional, same effect:
-# cloudlinux-selector restart --json --interpreter nodejs --app-root "$DOMAIN"
+# cloudlinux-selector restart --json --interpreter nodejs --app-root "$APP_REL"
 ```
 
 Check content, not only status codes:
@@ -497,12 +560,14 @@ chmod 600 "$KEY"
 cat "$KEY.pub"          # add this as a read-only Deploy Key on GitHub first
 ```
 
-Compare GitHub's host key with the fingerprints GitHub publishes:
+Compare GitHub's host key with the fingerprints GitHub publishes, then test the
+deploy key itself (not the account's default key):
 
 ```bash
 ssh-keyscan github.com | ssh-keygen -lf -
 ssh-keyscan github.com >> "$HOME/.ssh/known_hosts"
-ssh -T git@github.com || true   # exit 1 is normal; expect a success message
+ssh -i "$KEY" -o IdentitiesOnly=yes -T git@github.com || true
+# exit 1 is normal; expect "Hi Dr-Brook/libraryhub! You've successfully authenticated"
 export GIT_SSH_COMMAND="ssh -i $KEY -o IdentitiesOnly=yes"
 git clone --branch main git@github.com:Dr-Brook/libraryhub.git "$HOME/libraryhub-src"
 ```
