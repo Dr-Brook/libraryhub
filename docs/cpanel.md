@@ -46,6 +46,18 @@ print(d if isinstance(d, str) else (d or {}).get("docroot", ""))' 2>/dev/null)
   | python3 -c 'import json,sys
 print(json.load(sys.stdin).get("data", {}).get("documentroot", ""))' 2>/dev/null)
 
+# A hand-copied Document Root often ends in "/" or "/.", and test -L "$APP/"
+# cannot see a symlink. Normalize once so the guards, APP_REL and sections 5-8
+# all use one path.
+while :; do
+  case "$APP" in
+    */) APP=${APP%/} ;;
+    */.) APP=${APP%/.} ;;
+    *) break ;;
+  esac
+done
+USER_HOME=${USER_HOME%/}
+
 if [ -z "$APP" ]; then
   echo "Could not read the document root from cPanel." >&2
   echo "Open cPanel -> Domains, copy the Document Root for $DOMAIN, then run:" >&2
@@ -83,7 +95,9 @@ selector() {
 
 `APP_REL` is the home-relative form that cPanel's **Application root** field
 expects. If the lookup fails, the value is also shown in cPanel → **Domains** →
-the domain's **Document Root**; set `APP` and `APP_REL` from it by hand.
+the domain's **Document Root**; set `APP` and `APP_REL` from it by hand, and
+keep the block's normalization: it strips a trailing `/` or `/.` before any
+guard runs, because `test -L "$APP/"` cannot detect a symlink.
 
 ## 1. `No such application (or application not configured) "dmvlibraryinfo.itsbrook.com"`
 
