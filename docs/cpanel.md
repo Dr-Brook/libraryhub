@@ -1,58 +1,195 @@
-# cPanel / Passenger deployment and stale-app cleanup
+# cPanel / Passenger: dmvlibraryinfo.itsbrook.com
 
-This is the server runbook for LibraryHub. It detaches a stale cPanel
-registration and its Passenger config; it never edits another application's
-source.
+LibraryHub has one public address:
 
-Set the real paths first. `APP` is the domain being freed, `OLD_APP` is the
-old application's source, and `LIBRARYHUB_APP` is the app to keep.
+```
+https://dmvlibraryinfo.itsbrook.com
+```
+
+This is the runbook for serving that address from cPanel's **Setup Node.js App**
+(CloudLinux Node.js Selector behind Phusion Passenger). It also detaches a
+registration that a different application left on the same folder; it never
+edits or deletes another application's source.
+
+Shell paths are absolute. cPanel's own fields are home-relative, so the
+**Application root** below is written as `dmvlibraryinfo.itsbrook.com`.
 
 ```bash
-USER_HOME=/home/<user>
-DOMAIN=<domain>
+ACCOUNT=itsbrookcom
+USER_HOME=/home/itsbrookcom
+DOMAIN=dmvlibraryinfo.itsbrook.com
 APP="$USER_HOME/$DOMAIN"
-OLD_APP="$USER_HOME/repositories/<old-app>"
-LIBRARYHUB_DOMAIN=<libraryhub-domain>
-LIBRARYHUB_APP="$USER_HOME/$LIBRARYHUB_DOMAIN"
 ```
 
-## 1. Verify the real path and registration
+## 1. `No such application (or application not configured) "dmvlibraryinfo.itsbrook.com"`
 
-```bash
-whoami
-ls -ld "$APP" "$OLD_APP" "$LIBRARYHUB_APP"
-readlink -f "$APP" "$OLD_APP" "$LIBRARYHUB_APP"
-namei -l "$APP"
-test -L "$APP" && echo "APP is a symlink -> $(readlink -f "$APP")"
+That sentence is printed by **CloudLinux's Node.js Selector**, not by LibraryHub
+and not by Next.js. The value in quotes is the **application root** that cPanel
+asked the selector to open. It means the selector has no usable application
+registered under that root, so there is nothing to start. The domain's
+`.htaccess` or Apache configuration may still look configured, which is why the
+message can appear on a site that used to work.
 
-grep -rl --include='.htaccess' 'PassengerAppRoot' "$USER_HOME" 2>/dev/null
-grep -nE 'Passenger(AppRoot|BaseURI|Nodejs|StartupFile|AppType)' \
-  "$APP/.htaccess" 2>/dev/null
-```
+Work through the causes in order. Stop at the first one that applies.
 
-List the registered Node.js apps and record the old app's `app_root`:
+### 1.1 No application is registered under that root
 
 ```bash
 cloudlinux-selector get --json --interpreter nodejs | python3 -m json.tool
-# If the command is not on PATH:
+# Not on PATH?
 /usr/sbin/cloudlinux-selector get --json --interpreter nodejs | python3 -m json.tool
-# End-user proxy on some hosts:
+# End-user proxy used by some hosts:
 /bin/cagefs_enter.proxied /usr/sbin/cloudlinux-selector --json get \
   --interpreter nodejs | python3 -m json.tool
 ```
 
-Check Git deployments too, because a deployment can keep copying the old app
-into the freed folder even after the Node.js app is gone:
+Find `dmvlibraryinfo.itsbrook.com` among the entries and note each entry's
+`app_root`, `domain`, `app_uri`, `version` and `status`. A quick check:
 
 ```bash
-find "$USER_HOME/repositories" -maxdepth 3 -name .git -type d -printf '%h\n' 2>/dev/null
-for f in "$USER_HOME"/repositories/*/.cpanel.yml; do
-  [ -f "$f" ] && { echo "== $f"; sed -n '1,120p' "$f"; }
-done
-grep -RIn 'DEPLOYPATH' "$USER_HOME"/repositories/*/.cpanel.yml 2>/dev/null
+cloudlinux-selector get --json --interpreter nodejs | grep -F "\"$DOMAIN\""
 ```
 
-## 2. Back up before changing anything
+- **No match at all:** copy the files in (section 8) and create the application
+  (section 9). If the folder is a leftover from another app, do sections 4-6
+  first.
+- **A match whose `domain` is this domain but whose `app_root` is a path you
+  did not expect**, for example a `repositories/...` folder: that app answers on
+  this address, so LibraryHub cannot be registered on top of it. Detach it
+  (section 4), then create LibraryHub's application.
+- **A match that is `stopped`:** start it and re-check.
+
+```bash
+cloudlinux-selector start --json --interpreter nodejs --app-root "$DOMAIN"
+```
+
+### 1.2 The application root is a symlink, or is missing
+
+The selector stores a real application folder. A domain folder that is a
+symlink into another application's source cannot be registered reliably, and a
+registration made earlier disappears from the selector when its target moves.
+Both produce this message.
+
+```bash
+ls -ld "$APP"
+readlink -f "$APP"
+namei -l "$APP"
+test -L "$APP" && echo "SYMLINK: $APP -> $(readlink -f "$APP")"
+test -d "$APP" || echo "MISSING: $APP is not a directory"
+```
+
+A symlink must be detached and replaced with a real directory (sections 4-5).
+Never remove files through it.
+
+### 1.3 The selector's cache belongs to another user
+
+CloudLinux keeps `~/.cl.selector/htaccess_cache` per account. If it is not owned
+by the account, the selector cannot read its own application list and reports
+"No such application".
+
+```bash
+ls -la "$USER_HOME/.cl.selector" 2>/dev/null
+stat -c '%U:%G %a %n' "$USER_HOME/.cl.selector" \
+  "$USER_HOME/.cl.selector/htaccess_cache" 2>/dev/null
+```
+
+Both must belong to `$ACCOUNT`. When they do not:
+
+```bash
+chown "$ACCOUNT:$ACCOUNT" "$USER_HOME/.cl.selector"
+chown "$ACCOUNT:$ACCOUNT" "$USER_HOME/.cl.selector/htaccess_cache"
+chmod u+rwx "$USER_HOME/.cl.selector"
+chmod u+rw  "$USER_HOME/.cl.selector/htaccess_cache"
+```
+
+A non-root account cannot change ownership of a file owned by someone else. If
+`chown` answers `Operation not permitted`, send that exact path to the hosting
+provider's support; do not delete the directory.
+
+### 1.4 The document root is not traversable
+
+The web server runs as another user and must be able to enter the folder.
+
+```bash
+stat -c '%U:%G %a %n' "$APP"
+test -e /var/cpanel/fileprotect && echo 'FileProtect detected' || echo 'FileProtect not detected'
+```
+
+The app root itself should be `$ACCOUNT:$ACCOUNT` and `755`. Only with cPanel's
+FileProtect enabled does `public_html` use `750` with group `nobody`:
+
+```bash
+if [ -e /var/cpanel/fileprotect ]; then
+  chmod 750 "$USER_HOME/public_html" 2>/dev/null || true
+  chgrp nobody "$USER_HOME/public_html" 2>/dev/null || true
+else
+  chmod 755 "$USER_HOME/public_html" 2>/dev/null || true
+fi
+chmod 755 "$APP"
+```
+
+Change the directory modes only, never `chmod -R`; Passenger must be able to
+read the folder and its files, and a recursive change can break the account's
+other sites.
+
+### 1.5 A failed creation left a virtual environment behind
+
+If creating the app now answers:
+
+```
+Virtual environment already exists (/home/itsbrookcom/nodevenv/dmvlibraryinfo.itsbrook.com/24).
+Probably it is used by another application. Please, remove directory if it is no longer needed.
+```
+
+then an earlier attempt left `~/nodevenv/<app-root>/<version>`. Confirm the
+selector has no application for that root (section 1.1), back it up, and move it
+aside:
+
+```bash
+ls -ld "$USER_HOME/nodevenv/$DOMAIN" 2>/dev/null
+BK="$USER_HOME/backups/$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$BK" && chmod 700 "$BK"
+mv "$USER_HOME/nodevenv/$DOMAIN" "$BK/nodevenv-$DOMAIN"
+```
+
+Never move that folder while the selector lists a running app for the same root.
+
+### 1.6 The app is registered but the Apache block points somewhere else
+
+Re-save the application once (section 9) and compare what cPanel wrote with what
+the selector reports:
+
+```bash
+grep -nE 'Passenger(AppRoot|BaseURI|Nodejs|StartupFile|AppType)' "$APP/.htaccess"
+cloudlinux-selector get --json --interpreter nodejs | grep -F "$DOMAIN"
+```
+
+`PassengerAppRoot` must be `/home/itsbrookcom/dmvlibraryinfo.itsbrook.com`.
+If it names a `repositories/...` folder or a path that no longer exists, the
+block is stale: remove it (section 6) and Save the app again so cPanel rewrites
+it. Do not hand-edit the Passenger block of an application you are keeping.
+
+## 2. Verify the domain, its document root and the application root
+
+Read the document root cPanel actually uses:
+
+```bash
+/usr/local/cpanel/bin/uapi --output=jsonpretty DomainLookup getdocroot \
+  domain="$DOMAIN" 2>/dev/null \
+  || /usr/local/cpanel/bin/uapi --output=jsonpretty DomainInfo \
+     single_domain_data domain="$DOMAIN" | grep -i 'documentroot'
+```
+
+The same value is shown in cPanel → **Domains** → the domain's **Document
+Root**. It must be the same folder as `$APP`.
+
+For an addon domain or subdomain, keep the Node.js **Application root** equal to
+that document root. cPanel documents that when the Node.js path differs from the
+addon domain's document root it does not create the HTTPS include, and the app
+then fails on `https://` even though it answers on `http://`. Fixing that needs
+a root-level include copy, so stay on the matching path instead.
+
+## 3. Back up before changing anything
 
 ```bash
 umask 077
@@ -63,113 +200,142 @@ chmod 700 "$BK"
 
 REAL_APP=$(readlink -f "$APP")
 cp -a "$REAL_APP/.htaccess" "$BK/app.htaccess" 2>/dev/null || true
+cp -a "$USER_HOME/public_html/.htaccess" "$BK/public_html.htaccess" 2>/dev/null || true
 tar -czf "$BK/app-files.tgz" -C "$USER_HOME" \
-  --exclude="$DOMAIN/node_modules" --exclude="$DOMAIN/.next" "$DOMAIN"
-tar -czf "$BK/old-app-files.tgz" -C "$USER_HOME/repositories" \
-  --exclude="<old-app>/node_modules" --exclude="<old-app>/.next" "<old-app>"
+  --exclude="$DOMAIN/node_modules" --exclude="$DOMAIN/.next" "$DOMAIN" \
+  2>/dev/null || true
 grep -rl --include='.htaccess' 'PassengerAppRoot' "$USER_HOME" 2>/dev/null \
   > "$BK/passenger-htaccess.list"
 tar -czf "$BK/passenger-htaccess.tgz" -P -T "$BK/passenger-htaccess.list" \
   2>/dev/null || true
-cp -a "$OLD_APP/.cpanel.yml" "$BK/" 2>/dev/null || true
 cloudlinux-selector get --json --interpreter nodejs \
   > "$BK/node-apps.json" 2>&1 || true
+ls -la "$USER_HOME/.cl.selector" > "$BK/cl-selector.txt" 2>&1 || true
 chmod 600 "$BK"/* 2>/dev/null || true
 ls -l "$BK"
 ```
 
-The passenger `.htaccess` archive uses absolute names; restore a copy with
-`tar -xPzf`. If a backup can contain `.env` secrets, keep the `700`/`600`
-permissions.
+The Passenger archive stores absolute names; restore a copy with `tar -xPzf`.
+Keep the `700`/`600` permissions: a backup can contain `.env` secrets.
 
-## 3. Detach the old app
+## 4. Detach the other application from this domain
 
-Do not change only the Application URL when the old app's registered
-`app_root` is the freed domain or its symlink: cPanel would keep the app rooted
-at the link that step 4 removes.
+Another app may be registered on this folder. It is not part of LibraryHub, and
+its source must stay untouched. Work from the `app_root` the selector reported
+in section 1.1.
 
-**If `app_root` is the old app's real folder** (`repositories/<old-app>`):
+**If its `app_root` is its own source folder** (for example
+`repositories/<other-app>`) and only its **Application URL** is this domain:
 
-1. Create the old app's new subdomain in cPanel → Domains.
-2. Setup Node.js App → old app → Edit.
-3. Change only **Application URL** to the new subdomain; keep the same
-   Application root and startup file.
-4. Save.
+1. Create or pick the domain the other app should use instead (cPanel → Domains).
+2. Setup Node.js App → that app → Edit.
+3. Change only **Application URL**. Keep its Application root and startup file.
+4. Save. Its files are never touched.
 
-**If `app_root` is the freed domain path or a symlink to the old source:**
+**If its `app_root` is `$APP`, a symlink to `$APP`, or a path inside it:**
 
-1. Setup Node.js App → old app → Stop → **Unregister**. Do not use Destroy.
-2. Recreate the freed domain as a real folder (step 4).
-3. If the old app must stay online, create a new Node.js app for it with:
-   - Application root: `repositories/<old-app>` (the real folder, not the old
-     domain symlink)
-   - Application URL: its new subdomain
-   - The same startup file and environment it used before
-4. Save, then start it.
+1. Setup Node.js App → that app → **Stop**, then **Unregister**. Unregister
+   removes the cPanel/selector registration; **Destroy** and
+   `cloudlinux-selector destroy` are not needed and should be avoided.
+2. If the app must stay online, create a new Node.js app for it with its real
+   source folder as Application root, its own domain as Application URL, and the
+   startup file and environment it had before.
+3. Only after it is unregistered, continue with section 5.
 
-If the old app's files actually live in the freed domain's real folder rather
-than `repositories/<old-app>`, do not register a root that does not contain
-them. Back up and move the source to `repositories/<old-app>` first, or use a
-different LibraryHub domain and leave that folder to the old app.
+If the other app's files actually live in `$APP`, move them to
+`$USER_HOME/repositories/<other-app>` before LibraryHub is copied in. Do not
+register a root that does not contain the files an app needs.
 
-cPanel Unregister removes the application configuration but keeps the
-application files. If it also removes the virtualenv or `node_modules` link,
-re-register the app and reinstall its dependencies. Verify:
+Check that no registration is left pointing at this folder:
 
 ```bash
-test -d "$OLD_APP" && echo 'old app files preserved'
-cloudlinux-selector get --json --interpreter nodejs | python3 -m json.tool
+cloudlinux-selector get --json --interpreter nodejs | grep -F "$DOMAIN"
+test -d "$USER_HOME/repositories/<other-app>" && echo 'other app files preserved'
 ```
 
-## 4. Break the symlink safely
+## 5. Make the application root a real directory
 
-Run this only after the old app is stopped or unregistered:
+Run this only after the other app is unregistered:
 
 ```bash
 if [ -L "$APP" ]; then
-  rm "$APP"          # removes the link only, not its target
+  rm "$APP"            # removes the symlink only, never its target
 fi
 mkdir -p "$APP"
-chown <user>:<user> "$APP"
+chown "$ACCOUNT:$ACCOUNT" "$APP"
 chmod 755 "$APP"
+readlink -f "$APP"     # must print /home/itsbrookcom/dmvlibraryinfo.itsbrook.com
+test -L "$APP" && echo 'still a symlink - stop and fix' || echo 'real directory'
 ```
 
-Never run `rm -rf "$APP"` while `$APP` is a symlink; that deletes the old
-app's source. If `$APP` is a real directory, leave its files in place; the
-LibraryHub copy merges into it (back it up first).
+Never run `rm -rf "$APP"` while `$APP` is a symlink: it deletes the other
+application's source through the link.
 
-## 5. Remove the stale Passenger config
+If `$APP` was a real folder belonging to another site, move that site's files
+into `$BK` (or delete them yourself once the backup exists) so LibraryHub does
+not sit on top of two applications. Keep a copy of `.htaccess`; it is removed in
+section 6.
 
-Only remove config that belongs to the freed domain or a document root that
-still points at the old app. Do not edit the old app's own source `.htaccess`.
+## 6. Remove the stale Passenger block
+
+Only remove a Passenger block that belongs to this domain. Leave every other
+rule (WordPress, rewrites, security headers) in place. There are two files:
 
 ```bash
 if [ -L "$APP" ]; then
-  echo "REFUSING: $APP is still a symlink (run step 4 first)" >&2
+  echo "REFUSING: $APP is still a symlink (run section 5 first)" >&2
   exit 1
 fi
-for f in "$APP/.htaccess" "$USER_HOME/public_html/.htaccess"; do
-  [ -f "$f" ] || continue
-  grep -q 'PassengerAppRoot' "$f" || continue
+
+STAMP=${STAMP:-$(date +%Y%m%d-%H%M%S)}
+REAL_APP=$(readlink -f "$APP")
+
+remove_block() {
+  f="$1"
+  cp -a "$f" "$f.bak.$STAMP"
+  if grep -q 'CLOUDLINUX PASSENGER CONFIGURATION BEGIN' "$f"; then
+    sed -i '/CLOUDLINUX PASSENGER CONFIGURATION BEGIN/,/CLOUDLINUX PASSENGER CONFIGURATION END/d' "$f"
+  else
+    sed -i '/^[[:space:]]*Passenger\(AppRoot\|BaseURI\|Nodejs\|StartupFile\|AppType\)/d' "$f"
+  fi
+  grep -q '[^[:space:]]' "$f" || rm -f "$f"
+  echo "cleaned $f"
+}
+
+# 1. This domain's own document root now serves LibraryHub at "/", so any
+#    other root Passenger app configured here must go.
+f="$APP/.htaccess"
+if [ -f "$f" ] && grep -q 'PassengerAppRoot' "$f"; then
+  base=$(sed -n 's/^[[:space:]]*PassengerBaseURI[[:space:]]*//p' "$f" \
+    | tail -n 1 | tr -d '"')
+  if [ -z "$base" ] || [ "$base" = "/" ]; then
+    remove_block "$f"
+  else
+    echo "SKIP $f: it serves $base, not the domain root"
+  fi
+fi
+
+# 2. public_html belongs to the account's main domain. Clear a block there
+#    only when it names this folder or a path that no longer exists.
+f="$USER_HOME/public_html/.htaccess"
+if [ -f "$f" ] && grep -q 'PassengerAppRoot' "$f"; then
   root=$(sed -n 's/^[[:space:]]*PassengerAppRoot[[:space:]]*//p' "$f" \
     | tail -n 1 | tr -d '"')
-  case "$root" in
-    "$APP"|"$USER_HOME/$DOMAIN"|"$REAL_APP")
-      cp -a "$f" "$f.bak.$STAMP"
-      if grep -q 'CLOUDLINUX PASSENGER CONFIGURATION BEGIN' "$f"; then
-        sed -i '/CLOUDLINUX PASSENGER CONFIGURATION BEGIN/,/CLOUDLINUX PASSENGER CONFIGURATION END/d' "$f"
-      else
-        sed -i '/^[[:space:]]*Passenger\(AppRoot\|BaseURI\|Nodejs\|StartupFile\|AppType\)/d' "$f"
-      fi
-      grep -q '[^[:space:]]' "$f" || rm -f "$f"
-      echo "cleaned $f"
-      ;;
-  esac
-done
+  if [ "$root" = "$APP" ] || [ "$root" = "$REAL_APP" ] || [ ! -e "$root" ]; then
+    remove_block "$f"
+  else
+    echo "SKIP $f: it belongs to $root"
+  fi
+fi
 ```
 
-`$REAL_APP` is included because the stale block may name the symlink target.
-If a Passenger block lives in another document root, inspect it with:
+This removes only the Passenger block, not the rest of the file. If
+`$APP/.htaccess` carries a subpath app (for example `PassengerBaseURI "/api"`)
+that belonged to the other application, inspect it and remove it by hand once
+the LibraryHub site is verified.
+
+List any other document root that still carries a Passenger block, and inspect it
+before changing it (the list is written in section 3):
 
 ```bash
 while IFS= read -r f; do
@@ -178,99 +344,149 @@ while IFS= read -r f; do
 done < "$BK/passenger-htaccess.list"
 ```
 
-Then remove only the matching block from that file using the same branch.
+## 7. Stop a Git deployment that writes into this folder
 
-## 6. Stop the old Git deployment
-
-If a `.cpanel.yml` `DEPLOYPATH` still targets the freed folder, it will keep
-copying the old app there. Back it up, then either delete the copy tasks or
-repoint them to the old app's own document root:
+A cPanel **Git Version Control** deployment with `DEPLOYPATH` pointing at
+`dmvlibraryinfo.itsbrook.com` keeps copying the other application in, long after
+its Node.js app is gone. Find it and stop or repoint it:
 
 ```bash
-cd "$OLD_APP"
-cp -a .cpanel.yml "$BK/old-app.cpanel.yml"
+grep -RIn 'DEPLOYPATH' "$USER_HOME"/repositories/*/.cpanel.yml 2>/dev/null
+for f in "$USER_HOME"/repositories/*/.cpanel.yml; do
+  [ -f "$f" ] || continue
+  grep -qF "$DOMAIN" "$f" || continue
+  echo "== $f"
+  sed -n '1,120p' "$f"
+done
+```
+
+Back the file up, then delete the copy tasks or repoint them at the other app's
+own document root, commit, and run **Deploy HEAD Commit** in cPanel → Git
+Version Control:
+
+```bash
+cd "$USER_HOME/repositories/<other-app>"
+cp -a .cpanel.yml "$BK/other-app.cpanel.yml"
 sed -i '/DEPLOYPATH/d; /\/bin\/cp/d' .cpanel.yml
-# Or repoint instead:
-# sed -i 's#^\([[:space:]]*- export DEPLOYPATH=\).*#\1'"$USER_HOME/<old-app-domain>"'#' .cpanel.yml
 git add .cpanel.yml
-git commit -m "deploy: stop copying old app into freed domain"
+git commit -m "deploy: stop copying into the LibraryHub domain"
 git push
 ```
 
-In cPanel → Git Version Control, run **Update from Remote** and **Deploy HEAD
-Commit** for that repository. If it is only a deployment clone, remove it from
-Git Version Control instead. Do not leave the deploy path pointing at the
-freed domain.
+If that repository exists only as a deployment clone, remove it from Git Version
+Control instead.
 
-## 7. Re-save the LibraryHub app
+## 8. Copy LibraryHub into the application root
 
-Setup Node.js App → the LibraryHub app → Edit:
-
-- Application root: `<libraryhub-domain>` (relative; cPanel shows the absolute
-  path)
-- Application URL: `<libraryhub-domain>`
-- Application startup file: `app.cjs`
-- Save.
-
-Do not delete its Passenger block first. cPanel writes the block on Save.
-Inspect after saving:
+Clone or upload the repository outside the app root first (section 12 covers a
+private clone), then copy it in. The app root already exists and is a real
+directory at this point, so the application can be created with its startup
+file already in place (section 9).
 
 ```bash
-grep -nE 'Passenger(AppRoot|BaseURI|StartupFile)' \
-  "$LIBRARYHUB_APP/.htaccess"
+SRC="$USER_HOME/libraryhub-src"     # or the folder you uploaded
+rsync -a --exclude=.git --exclude=.htaccess --exclude=node_modules \
+  --exclude=.next --exclude=.env --exclude=libraryhub.db \
+  --exclude=media --exclude=libraryhub-source.zip \
+  "$SRC"/ "$APP"/
+test -f "$APP/app.cjs" && echo 'startup file present'
 ```
 
-The root must be `$LIBRARYHUB_APP` and the startup file `app.cjs`. If Save
-leaves a duplicate or stale block, back up the file and remove only the old
-block, then Save again.
-
-## 8. Build, restart and verify
-
-Install and build only if source changed: Application mode Development → Run
-NPM Install → Application mode Production → run `build`. Never run `npm ci` in
-the cPanel app root.
+There is deliberately no `--delete`: files removed from the repository are not
+removed from the app root. Remove those by hand on redeploy. If you copied as
+root, hand the files back to the account:
 
 ```bash
-mkdir -p "$LIBRARYHUB_APP/tmp"
-touch "$LIBRARYHUB_APP/tmp/restart.txt"
-# Optional: cloudlinux-selector restart --json --interpreter nodejs \
-#   --app-root "$LIBRARYHUB_DOMAIN"
+chown -R "$ACCOUNT:$ACCOUNT" "$APP"
+```
+
+Do not copy `.htaccess`; cPanel writes it, and section 6 already removed the
+stale block.
+
+## 9. Create (or re-save) the LibraryHub application
+
+Setup Node.js App → **Create Application** (or the existing entry → **Edit**):
+
+| Field | Value |
+| --- | --- |
+| Node.js version | 24.x, or 22.x at 22.23.5 or later |
+| Application mode | Development (first, so devDependencies install) |
+| Application root | `dmvlibraryinfo.itsbrook.com` |
+| Application URL | `dmvlibraryinfo.itsbrook.com`, path left empty |
+| Application startup file | `app.cjs` |
+| Passenger log file | `$APP/stderr.log` (optional, useful) |
+
+Create/Save. This is the step that makes the "No such application" message go
+away: it registers the root in the selector **and** writes the Passenger block.
+
+Verify both sides agree:
+
+```bash
+grep -nE 'Passenger(AppRoot|BaseURI|Nodejs|StartupFile|AppType)' "$APP/.htaccess"
+cloudlinux-selector get --json --interpreter nodejs | grep -F "$DOMAIN"
+```
+
+Expected: `PassengerAppRoot /home/itsbrookcom/dmvlibraryinfo.itsbrook.com` and
+`PassengerStartupFile app.cjs`. If Save leaves a duplicate block, back the file
+up, remove only the old block (section 6), and Save again.
+
+Add the environment variables in that same screen:
+
+| Variable | Value |
+| --- | --- |
+| `PAYLOAD_SECRET` | long random value (`node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`) |
+| `SERVER_URL` | `https://dmvlibraryinfo.itsbrook.com` |
+| `DATA_DIR` | `/home/itsbrookcom/libraryhub-data` |
+
+`DATA_DIR` must be absolute and outside the app root so a redeploy cannot replace
+the database and uploads. Use a different folder only if another application on
+the account already uses `/home/itsbrookcom/libraryhub-data`.
+
+## 10. Install and build
+
+In Setup Node.js App, with **Application mode: Development**:
+
+1. **Run NPM Install**. It installs devDependencies, which the build needs.
+2. Switch **Application mode** to **Production**.
+3. Run the `build` script (Run JS script → `build`, or `npm run build` in the
+   app's virtual environment). `next build` refuses to run while
+   `NODE_ENV=development`.
+4. Restart (section 11).
+
+Never run `npm ci` in the app root: cPanel keeps `node_modules` as a symlink
+into the application's virtualenv, and `npm ci` deletes it. If the account runs
+out of memory during `next build`, build on your own computer
+(`npm ci && npm run build`), upload `.next` into the app root, keep Application
+mode Production, run NPM Install for production dependencies, and restart.
+
+## 11. Restart and verify
+
+```bash
+mkdir -p "$APP/tmp"
+touch "$APP/tmp/restart.txt"
+# Optional, same effect:
+# cloudlinux-selector restart --json --interpreter nodejs --app-root "$DOMAIN"
 ```
 
 Check content, not only status codes:
 
 ```bash
-curl -sS -o /dev/null -w 'libraryhub %{http_code}\n' "https://$LIBRARYHUB_DOMAIN/"
-curl -sS "https://$LIBRARYHUB_DOMAIN/" | grep -i '<title>'
-curl -sS "https://$LIBRARYHUB_DOMAIN/api/libraries" | head -c 300; echo
-curl -sSI "https://$DOMAIN/" | head -n 5
-grep -RIn 'PassengerAppRoot' "$APP" --include='.htaccess' 2>/dev/null \
-  || echo 'no stale Passenger config in freed domain'
+curl -sS -o /dev/null -w 'root %{http_code}\n' "https://$DOMAIN/"
+curl -sS "https://$DOMAIN/" | grep -i '<title>'
+curl -sS "https://$DOMAIN/api/libraries" | head -c 300; echo
 ```
 
-If the freed domain still serves the old app after this, check DNS, any
-managed hosting in front of cPanel, and the Git deployment in step 6.
+The first request applies database migrations; then open
+`https://dmvlibraryinfo.itsbrook.com/admin` and create the first user. Startup
+failures print with a `[libraryhub]` prefix to the app log (`stderr.log` in the
+app root when logging is configured) and to cPanel → **Metrics** → **Errors**.
+A `503` now means the app is registered but did not start; the log names the
+reason. "No such application" should be gone.
 
-## 9. End state
+## 12. Private repository without a token
 
-After cleanup the freed domain has no Node.js app. It may return 403/404, which
-is expected for a retired domain. If LibraryHub should also serve it, create a
-second LibraryHub app after the cleanup:
-
-- Application root: `$APP` (the real folder created in step 4)
-- Application URL: `$DOMAIN`
-- Startup file: `app.cjs`
-- `SERVER_URL=https://$DOMAIN`
-- A unique `DATA_DIR`, for example `$USER_HOME/$DOMAIN-data`
-- `PAYLOAD_SECRET` and any other required environment values
-- Copy the repository into `$APP`, install/build, restart.
-
-Never point that app at the old app's source folder.
-
-## 10. Private repository without a token
-
-Create a read-only deploy key, add the public key under GitHub → repository →
-Settings → Deploy keys, then clone over SSH:
+Use a read-only SSH deploy key. Never put a token in a clone URL, a file or a
+shell command.
 
 ```bash
 mkdir -p "$HOME/.ssh"
@@ -278,7 +494,7 @@ chmod 700 "$HOME/.ssh"
 KEY="$HOME/.ssh/libraryhub_deploy"
 test -f "$KEY" || ssh-keygen -t ed25519 -f "$KEY" -N '' -C libraryhub-deploy
 chmod 600 "$KEY"
-cat "$KEY.pub"
+cat "$KEY.pub"          # add this as a read-only Deploy Key on GitHub first
 ```
 
 Compare GitHub's host key with the fingerprints GitHub publishes:
@@ -300,13 +516,15 @@ git -C "$HOME/libraryhub-src" checkout main
 git -C "$HOME/libraryhub-src" pull --ff-only
 ```
 
-Never put a token in a clone URL or shell history. If outbound SSH is blocked,
-use cPanel Git Version Control with the same deploy key, or an HTTPS credential
-helper; do not fall back to a token URL.
+Deploy keys are repository-scoped and read-only unless you tick "Allow write
+access". If outbound SSH is blocked, use cPanel Git Version Control with the same
+key, or an HTTPS credential helper; do not fall back to a token URL.
 
 ## Limitations
 
-cPanel and CloudLinux versions vary. Confirm the old app's `app_root` before
-deleting anything, and keep the backups until the LibraryHub site has been
-verified. Unregister/Save/socket behavior is documented cPanel behavior, not
-something this repository can exercise locally.
+cPanel, CloudLinux and theme versions differ, so labels and JSON shapes vary.
+Confirm the domain's document root and the selector's `app_root` before removing
+anything, and keep the backups until the site has been verified. This repository
+cannot exercise cPanel, Unregister, Save or Passenger behaviour; the commands
+above are documented cPanel/CloudLinux behaviour, not something a local build
+can prove.
