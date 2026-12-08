@@ -78,7 +78,9 @@ normalizePathEnv('MEDIA_DIR', '~/libraryhub-data/media')
 
 if (!configuredDataDir && !process.env.DATABASE_URL?.trim()) {
   process.env.DATA_DIR = path.join(os.homedir(), 'libraryhub-data')
-  console.log(`${PREFIX} DATA_DIR is not set; using ${process.env.DATA_DIR} for the database and uploads.`)
+  console.log(
+    `${PREFIX} DATA_DIR is not set; using ${process.env.DATA_DIR} for the database and uploads. Set DATA_DIR to a unique folder when this account runs more than one LibraryHub app.`,
+  )
 }
 
 for (const name of ['DATA_DIR', 'MEDIA_DIR']) {
