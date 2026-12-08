@@ -43,10 +43,11 @@ if [ -z "$APP" ]; then
 fi
 
 case "$APP" in
-  "$USER_HOME/public_html")
-    echo "STOP: $DOMAIN is served from public_html, the account's main site." >&2
-    echo "Handing that folder to LibraryHub replaces that site. Give the domain" >&2
-    echo "its own document root first, or accept the replacement deliberately." >&2
+  "$USER_HOME"|"$USER_HOME/public_html")
+    echo "STOP: $DOMAIN resolves to the account home or its main site ($APP)." >&2
+    echo "Handing that folder to LibraryHub would replace what is already there." >&2
+    echo "Give the domain its own document root first, or accept the replacement" >&2
+    echo "deliberately." >&2
     exit 1
     ;;
 esac
@@ -69,7 +70,10 @@ registered under that root, so there is nothing to start. The domain's
 `.htaccess` or Apache configuration may still look configured, which is why the
 message can appear on a site that used to work.
 
-Work through the causes in order. Stop at the first one that applies.
+Two causes account for most cases: the domain folder is a symlink into another
+application (1.2), or no application is registered for this root any more
+(1.1). Check those first; the rest are less common. Stop at the first cause
+that applies.
 
 ### 1.1 No application is registered under that root
 
@@ -228,7 +232,13 @@ completed while you wait.
 ls -ld "$APP"
 readlink -f "$APP"
 namei -l "$APP"
-test -L "$APP" && echo "SYMLINK: $APP -> $(readlink -f "$APP")" || echo 'real directory'
+if [ -L "$APP" ]; then
+  echo "SYMLINK: $APP -> $(readlink -f "$APP")"
+elif [ -d "$APP" ]; then
+  echo "real directory: $APP"
+else
+  echo "MISSING: $APP does not exist yet"
+fi
 cloudlinux-selector get --json --interpreter nodejs | grep -F "\"$DOMAIN\""
 ```
 
@@ -322,8 +332,10 @@ if [ -L "$APP" ]; then
   rm "$APP"            # removes the symlink only, never its target
 fi
 mkdir -p "$APP"
-chown "$ACCOUNT:$ACCOUNT" "$APP"
+chown "$ACCOUNT:$ACCOUNT" "$APP" \
+  || { echo "STOP: cannot take ownership of $APP; ask the host to fix it" >&2; exit 1; }
 chmod 755 "$APP"
+stat -c '%U:%G %a %n' "$APP"
 readlink -f "$APP"     # must print $APP, without a repositories/... target
 test -L "$APP" && echo 'still a symlink - stop and fix' || echo 'real directory'
 ```
@@ -474,10 +486,10 @@ Setup Node.js App → **Create Application** (or the existing entry → **Edit**
 | --- | --- |
 | Node.js version | 24.x, or 22.x at 22.23.5 or later |
 | Application mode | Development (first, so devDependencies install) |
-| Application root | `$APP_REL` |
+| Application root | the `APP_REL` value printed by the first block (for this domain, normally `dmvlibraryinfo.itsbrook.com`) |
 | Application URL | `dmvlibraryinfo.itsbrook.com`, path left empty |
 | Application startup file | `app.cjs` |
-| Passenger log file | `$APP/stderr.log` (optional, useful) |
+| Passenger log file | optional; point it at `stderr.log` inside the app root |
 
 Create/Save. This is the step that makes the "No such application" message go
 away: it registers the root in the selector **and** writes the Passenger block.
@@ -489,7 +501,8 @@ grep -nE 'Passenger(AppRoot|BaseURI|Nodejs|StartupFile|AppType)' "$APP/.htaccess
 cloudlinux-selector get --json --interpreter nodejs | grep -F "$DOMAIN"
 ```
 
-Expected: `PassengerAppRoot $APP` and `PassengerStartupFile app.cjs`. If Save
+Expected: `PassengerAppRoot` set to the absolute `APP` printed by the first
+block, and `PassengerStartupFile app.cjs`. If Save
 leaves a duplicate block, back the file up, remove only the old block (section
 6), and Save again.
 
