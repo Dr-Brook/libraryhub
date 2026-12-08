@@ -97,11 +97,10 @@ if (!existsSync(path.join(root, '.next', 'BUILD_ID'))) {
   fail(
     [
       'No production build found in .next.',
-      'In cPanel open Setup Node.js App -> your application and run the "cpanel:build" script,',
-      'or run these commands in the application folder:',
-      '  npm ci --include=dev --no-audit --no-fund',
-      '  npm run build',
-      'Then restart the application.',
+      'In cPanel open Setup Node.js App -> your application, click Run NPM Install,',
+      'then run the "build" script (Run JS script -> build) and restart.',
+      'In a terminal in the application folder, run: npm run build',
+      'Do not run npm ci there; cPanel keeps node_modules as a symlink.',
     ].join('\n'),
   )
 }
