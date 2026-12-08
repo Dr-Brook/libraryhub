@@ -54,36 +54,43 @@ function expandHome(value) {
   return value === '~' || value.startsWith('~/') ? path.join(os.homedir(), value.slice(1)) : value
 }
 
-const configuredDataDir = process.env.DATA_DIR?.trim()
+function normalizePathEnv(name, example) {
+  const value = process.env[name]?.trim()
 
-if (configuredDataDir) {
-  const expanded = expandHome(configuredDataDir)
-  if (!path.isAbsolute(expanded)) {
-    fail(
-      `DATA_DIR must be an absolute path in production (received "${configuredDataDir}"). Use ~/libraryhub-data or /home/<cpanel-user>/libraryhub-data.`,
-    )
+  if (!value) {
+    // storage.ts trims too; clear the value so this file and Payload agree on
+    // "unset" instead of one treating whitespace as a path.
+    delete process.env[name]
+    return undefined
   }
-  process.env.DATA_DIR = expanded
-} else {
-  // storage.ts trims too; clear the value so this file and Payload agree on
-  // "unset" instead of one treating whitespace as a path.
-  delete process.env.DATA_DIR
+
+  const expanded = expandHome(value)
+  if (!path.isAbsolute(expanded)) {
+    fail(`${name} must be an absolute path in production (received "${value}"). Use an absolute path such as ${example}.`)
+  }
+
+  process.env[name] = expanded
+  return expanded
 }
 
-if (!process.env.DATA_DIR && !process.env.DATABASE_URL?.trim()) {
+const configuredDataDir = normalizePathEnv('DATA_DIR', '~/libraryhub-data')
+normalizePathEnv('MEDIA_DIR', '~/libraryhub-data/media')
+
+if (!configuredDataDir && !process.env.DATABASE_URL?.trim()) {
   process.env.DATA_DIR = path.join(os.homedir(), 'libraryhub-data')
   console.log(`${PREFIX} DATA_DIR is not set; using ${process.env.DATA_DIR} for the database and uploads.`)
 }
 
-if (process.env.DATA_DIR) {
+for (const name of ['DATA_DIR', 'MEDIA_DIR']) {
+  const dir = process.env[name]
+  if (!dir) continue
+
   try {
-    mkdirSync(process.env.DATA_DIR, { recursive: true })
-    accessSync(process.env.DATA_DIR, constants.W_OK)
+    mkdirSync(dir, { recursive: true })
+    accessSync(dir, constants.W_OK)
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
-    fail(
-      `DATA_DIR ${process.env.DATA_DIR} is not writable (${reason}). Fix the path or its permissions in cPanel, then restart.`,
-    )
+    fail(`${name} ${dir} is not writable (${reason}). Fix the path or its permissions in cPanel, then restart.`)
   }
 }
 
@@ -97,8 +104,9 @@ if (!existsSync(path.join(root, '.next', 'BUILD_ID'))) {
   fail(
     [
       'No production build found in .next.',
-      'In cPanel open Setup Node.js App -> your application, click Run NPM Install,',
-      'then run the "build" script (Run JS script -> build) and restart.',
+      'In cPanel set Application mode to Development, click Run NPM Install, then',
+      'set Application mode back to Production and run the "build" script',
+      '(Run JS script -> build). Restart when the build finishes.',
       'In a terminal in the application folder, run: npm run build',
       'Do not run npm ci there; cPanel keeps node_modules as a symlink.',
     ].join('\n'),
