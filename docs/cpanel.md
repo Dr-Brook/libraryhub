@@ -55,6 +55,19 @@ esac
 APP_REL=${APP#"$USER_HOME"/}
 printf 'APP=%s\nAPP_REL=%s\n' "$APP" "$APP_REL"
 test -d "$APP" || echo "NOTE: $APP does not exist yet"
+
+# One command name for the selector, whichever form this host exposes.
+selector() {
+  local verb=$1
+  shift
+  if command -v cloudlinux-selector >/dev/null 2>&1; then
+    cloudlinux-selector "$verb" --json "$@"
+  elif [ -x /usr/sbin/cloudlinux-selector ]; then
+    /usr/sbin/cloudlinux-selector "$verb" --json "$@"
+  else
+    /bin/cagefs_enter.proxied /usr/sbin/cloudlinux-selector --json "$verb" "$@"
+  fi
+}
 ```
 
 `APP_REL` is the home-relative form that cPanel's **Application root** field
@@ -75,22 +88,27 @@ application (1.2), or no application is registered for this root any more
 (1.1). Check those first; the rest are less common. Stop at the first cause
 that applies.
 
+Fast path for the reported error:
+
+- `$APP` is a symlink -> sections 5, 6, 8, 9.
+- Nothing is registered for `$APP_REL` -> sections 8, 9.
+- Registered but `stopped` -> start it (command below).
+- Registered and started -> re-save it (section 9) or clean the stale block (6).
+
 ### 1.1 No application is registered under that root
 
 ```bash
-cloudlinux-selector get --json --interpreter nodejs | python3 -m json.tool
-# Not on PATH?
-/usr/sbin/cloudlinux-selector get --json --interpreter nodejs | python3 -m json.tool
-# End-user proxy used by some hosts:
-/bin/cagefs_enter.proxied /usr/sbin/cloudlinux-selector --json get \
-  --interpreter nodejs | python3 -m json.tool
+selector get --interpreter nodejs | python3 -m json.tool
 ```
+
+`selector` is the helper defined in "Set the paths first"; it picks the working
+command for this host.
 
 Find `dmvlibraryinfo.itsbrook.com` among the entries and note each entry's
 `app_root`, `domain`, `app_uri`, `version` and `status`. A quick check:
 
 ```bash
-cloudlinux-selector get --json --interpreter nodejs | grep -F "\"$DOMAIN\""
+selector get --interpreter nodejs | grep -F "\"$DOMAIN\""
 ```
 
 - **No match at all:** copy the files in (section 8) and create the application
@@ -103,7 +121,7 @@ cloudlinux-selector get --json --interpreter nodejs | grep -F "\"$DOMAIN\""
 - **A match that is `stopped`:** start it and re-check.
 
 ```bash
-cloudlinux-selector start --json --interpreter nodejs --app-root "$APP_REL"
+selector start --interpreter nodejs --app-root "$APP_REL"
 ```
 
 ### 1.2 The application root is a symlink, or is missing
@@ -168,7 +186,7 @@ if [ -e /var/cpanel/fileprotect ]; then
 else
   chmod 755 "$USER_HOME/public_html" 2>/dev/null || true
 fi
-chmod 755 "$APP"
+[ -d "$APP" ] && chmod 755 "$APP"
 ```
 
 Change the directory modes only, never `chmod -R`; Passenger must be able to
@@ -204,7 +222,7 @@ the selector reports:
 
 ```bash
 grep -nE 'Passenger(AppRoot|BaseURI|Nodejs|StartupFile|AppType)' "$APP/.htaccess"
-cloudlinux-selector get --json --interpreter nodejs | grep -F "$DOMAIN"
+selector get --interpreter nodejs | grep -F "$DOMAIN"
 ```
 
 `PassengerAppRoot` must be `$APP`. If it names a `repositories/...` folder or a
@@ -229,17 +247,8 @@ completed while you wait.
 ## 2. Confirm the folder and its registration
 
 ```bash
-ls -ld "$APP"
-readlink -f "$APP"
-namei -l "$APP"
-if [ -L "$APP" ]; then
-  echo "SYMLINK: $APP -> $(readlink -f "$APP")"
-elif [ -d "$APP" ]; then
-  echo "real directory: $APP"
-else
-  echo "MISSING: $APP does not exist yet"
-fi
-cloudlinux-selector get --json --interpreter nodejs | grep -F "\"$DOMAIN\""
+ls -ld "$APP"        # symlink vs real folder: section 1.2
+selector get --interpreter nodejs | grep -F "\"$DOMAIN\""
 ```
 
 For an addon domain or subdomain, keep the Node.js **Application root** equal to
@@ -276,7 +285,7 @@ grep -rl --include='.htaccess' 'PassengerAppRoot' "$USER_HOME" 2>/dev/null \
   > "$BK/passenger-htaccess.list"
 tar -czf "$BK/passenger-htaccess.tgz" -P -T "$BK/passenger-htaccess.list" \
   2>/dev/null || true
-cloudlinux-selector get --json --interpreter nodejs \
+selector get --interpreter nodejs \
   > "$BK/node-apps.json" 2>&1 || true
 ls -la "$USER_HOME/.cl.selector" > "$BK/cl-selector.txt" 2>&1 || true
 chmod 600 "$BK"/* 2>/dev/null || true
@@ -319,7 +328,7 @@ register a root that does not contain the files an app needs.
 Check that no registration is left pointing at this folder:
 
 ```bash
-cloudlinux-selector get --json --interpreter nodejs | grep -F "$DOMAIN"
+selector get --interpreter nodejs | grep -F "$DOMAIN"
 test -d "$USER_HOME/repositories/<other-app>" && echo 'other app files preserved'
 ```
 
@@ -348,11 +357,23 @@ into `$BK` (or delete them yourself once the backup exists) so LibraryHub does
 not sit on top of two applications. Keep a copy of `.htaccess`; it is removed in
 section 6.
 
+Before LibraryHub is copied in (section 8), the folder must be clean:
+
+```bash
+ls -A "$APP"
+```
+
+This should print nothing, or only `.htaccess` and `tmp`. Anything else belongs
+to the other site: move it into `$BK` first.
+
 ## 6. Remove the stale Passenger block
 
-Only remove a Passenger block that belongs to this domain. Leave every other
-rule (WordPress, rewrites, security headers) in place. The block is written in
-two places at most, and the backups go to `$BK`, never into the document root.
+Only remove a Passenger block that serves this domain at `/`. Keep a block that
+serves a subpath (for example `/api`) and leave every non-Passenger rule
+(WordPress, rewrites, security headers) in place. One `.htaccess` can hold more
+than one CloudLinux block, so each block is matched separately.
+
+Backups go to `$BK`, never into the document root:
 
 ```bash
 if [ -L "$APP" ]; then
@@ -365,49 +386,57 @@ BK=${BK:-$USER_HOME/backups/$STAMP}
 mkdir -p "$BK" && chmod 700 "$BK"
 REAL_APP=$(readlink -f "$APP")
 
-remove_block() {
-  f="$1"
-  cp -a "$f" "$BK/htaccess-$(basename "$(dirname "$f")").bak.$STAMP"
+# 1. This domain's document root serves LibraryHub at "/". Drop each CloudLinux
+#    block whose PassengerBaseURI is "/" (or missing); keep a "/api" block.
+f="$APP/.htaccess"
+if [ -f "$f" ] && grep -q 'PassengerAppRoot' "$f"; then
+  cp -a "$f" "$BK/htaccess-$(basename "$APP").bak.$STAMP"
   if grep -q 'CLOUDLINUX PASSENGER CONFIGURATION BEGIN' "$f"; then
-    sed -i '/CLOUDLINUX PASSENGER CONFIGURATION BEGIN/,/CLOUDLINUX PASSENGER CONFIGURATION END/d' "$f"
+    awk '
+      /CLOUDLINUX PASSENGER CONFIGURATION BEGIN/ { inblk = 1; buf = $0 ORS; root = 0; next }
+      inblk {
+        buf = buf $0 ORS
+        if ($0 ~ /^[[:space:]]*PassengerBaseURI[[:space:]]*"?\/?"?[[:space:]]*$/) root = 1
+        if ($0 ~ /CLOUDLINUX PASSENGER CONFIGURATION END/) {
+          inblk = 0
+          if (!root) printf "%s", buf
+          next
+        }
+        next
+      }
+      { print }
+    ' "$f" > "$f.tmp" && cat "$f.tmp" > "$f" && rm -f "$f.tmp"
   else
     sed -i '/^[[:space:]]*Passenger\(AppRoot\|BaseURI\|Nodejs\|StartupFile\|AppType\)/d' "$f"
   fi
   grep -q '[^[:space:]]' "$f" || rm -f "$f"
-  echo "cleaned $f"
-}
-
-# 1. This domain's own document root now serves LibraryHub at "/", so any
-#    other root Passenger app configured here must go.
-f="$APP/.htaccess"
-if [ -f "$f" ] && grep -q 'PassengerAppRoot' "$f"; then
-  base=$(sed -n 's/^[[:space:]]*PassengerBaseURI[[:space:]]*//p' "$f" \
-    | tail -n 1 | tr -d '"')
-  if [ -z "$base" ] || [ "$base" = "/" ]; then
-    remove_block "$f"
-  else
-    echo "SKIP $f: it serves $base, not the domain root"
-  fi
+  echo "cleaned root app block from $f"
 fi
 
-# 2. public_html belongs to the account's main domain. Clear a block there
-#    only when it names this folder or a path that no longer exists.
+# 2. public_html belongs to the account's main domain. Clear a block there only
+#    when it names this folder or a path that no longer exists.
 f="$USER_HOME/public_html/.htaccess"
 if [ -f "$f" ] && grep -q 'PassengerAppRoot' "$f"; then
   root=$(sed -n 's/^[[:space:]]*PassengerAppRoot[[:space:]]*//p' "$f" \
     | tail -n 1 | tr -d '"')
   if [ "$root" = "$APP" ] || [ "$root" = "$REAL_APP" ] || [ ! -e "$root" ]; then
-    remove_block "$f"
+    cp -a "$f" "$BK/htaccess-public_html.bak.$STAMP"
+    if grep -q 'CLOUDLINUX PASSENGER CONFIGURATION BEGIN' "$f"; then
+      sed -i '/CLOUDLINUX PASSENGER CONFIGURATION BEGIN/,/CLOUDLINUX PASSENGER CONFIGURATION END/d' "$f"
+    else
+      sed -i '/^[[:space:]]*Passenger\(AppRoot\|BaseURI\|Nodejs\|StartupFile\|AppType\)/d' "$f"
+    fi
+    grep -q '[^[:space:]]' "$f" || rm -f "$f"
+    echo "cleaned $f"
   else
     echo "SKIP $f: it belongs to $root"
   fi
 fi
 ```
 
-This removes only the Passenger block, not the rest of the file. If
-`$APP/.htaccess` carries a subpath app (for example `PassengerBaseURI "/api"`)
-that belonged to the other application, inspect it and remove it by hand once
-the LibraryHub site is verified.
+This removes only Passenger blocks, not the rest of the file. If the file still
+contains a subpath block that belonged to the other application, inspect it and
+remove it by hand once the LibraryHub site is verified.
 
 List any other document root that still carries a Passenger block, and inspect it
 before changing it (the list is written in section 3):
@@ -440,9 +469,13 @@ own document root, commit, and run **Deploy HEAD Commit** in cPanel → Git
 Version Control:
 
 ```bash
+STAMP=${STAMP:-$(date +%Y%m%d-%H%M%S)}
+BK=${BK:-$USER_HOME/backups/$STAMP}
+mkdir -p "$BK" && chmod 700 "$BK"
 cd "$USER_HOME/repositories/<other-app>"
 cp -a .cpanel.yml "$BK/other-app.cpanel.yml"
-sed -i '/DEPLOYPATH/d; /\/bin\/cp/d' .cpanel.yml
+sed -i '/DEPLOYPATH/d' .cpanel.yml
+sed -n '1,120p' .cpanel.yml     # review: no task may still copy here
 git add .cpanel.yml
 git commit -m "deploy: stop copying into the LibraryHub domain"
 git push
@@ -498,7 +531,7 @@ Verify both sides agree:
 
 ```bash
 grep -nE 'Passenger(AppRoot|BaseURI|Nodejs|StartupFile|AppType)' "$APP/.htaccess"
-cloudlinux-selector get --json --interpreter nodejs | grep -F "$DOMAIN"
+selector get --interpreter nodejs | grep -F "$DOMAIN"
 ```
 
 Expected: `PassengerAppRoot` set to the absolute `APP` printed by the first
@@ -541,7 +574,7 @@ mode Production, run NPM Install for production dependencies, and restart.
 mkdir -p "$APP/tmp"
 touch "$APP/tmp/restart.txt"
 # Optional, same effect:
-# cloudlinux-selector restart --json --interpreter nodejs --app-root "$APP_REL"
+# selector restart --interpreter nodejs --app-root "$APP_REL"
 ```
 
 Check content, not only status codes:
