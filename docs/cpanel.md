@@ -529,6 +529,7 @@ place (section 9). The app root is a real directory at this point; section 5
 created it.
 
 ```bash
+test ! -L "$APP" || { echo "STOP: $APP is a symlink (section 5)"; exit 1; }
 rsync -a --exclude=.git --exclude=.cpanel.yml --exclude=.htaccess \
   --exclude=node_modules --exclude=.next --exclude=.env \
   --exclude=libraryhub.db --exclude=media --exclude=libraryhub-source.zip \
@@ -541,16 +542,28 @@ checked-in `.cpanel.yml`:
 
 ```bash
 sed -n '1,80p' "$SRC/.cpanel.yml"
-grep -n 'DEPLOYPATH' "$SRC/.cpanel.yml"
+APP_REL=${APP#"$USER_HOME"/}
+grep -qF "HOME is not set}/$APP_REL" "$SRC/.cpanel.yml" \
+  && echo "deploy default matches $APP_REL" \
+  || echo "EDIT .cpanel.yml: set the DEPLOYPATH default to $APP_REL, commit, push, then Update from Remote"
 ```
 
-`DEPLOYPATH` defaults to `$HOME/dmvlibraryinfo.itsbrook.com`, which is `$APP`.
+**Deploy HEAD Commit** cannot pass a `DEPLOYPATH` override, so when the check
+prints `EDIT`, change the default in `.cpanel.yml`, commit and push, then run
+**Update from Remote** before deploying. The override exists for manual runs
+only.
+
+The task stops on a symlinked app root (section 5), a missing folder, the
+account home or `/`, and a folder without `app.cjs`; it never writes through a
+link into another application's files.
+
 In cPanel → **Git Version Control** → the LibraryHub repository:
 
 1. **Update from Remote** so the checkout has the current `main`, including a
    `.cpanel.yml` added after the clone was created.
 2. **Deploy HEAD Commit**. If that button is disabled, the folder is not a
-   cPanel-managed repository: create one under Git Version Control, or keep
+   cPanel-managed repository — a plain `git clone` into `repositories/` is
+   exactly that case. Create the repository under Git Version Control, or keep
    using the `rsync` command above.
 
 The deployment only copies files. When `package.json` or `package-lock.json`
